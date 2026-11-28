@@ -1,0 +1,7 @@
+# fetched by scripts/fetch-vendor.sh, not source
+vendor/
+
+# editor / tooling state
+.claude/
+.vscode/
+.DS_Store

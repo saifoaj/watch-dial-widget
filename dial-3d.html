@@ -1,0 +1,407 @@
+<meta charset="utf-8">
+<title>Dial in Three Dimensions</title>
+<style>
+  :root{--bg:#f4f3f0;--fg:#1a1a19;--muted:#6d6b66;--card:#fff;--line:#e0ddd6}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141413;--fg:#eceae5;--muted:#918d85;--card:#1c1c1a;--line:#302f2c}}
+  :root[data-theme="dark"]{--bg:#141413;--fg:#eceae5;--muted:#918d85;--card:#1c1c1a;--line:#302f2c}
+  body{background:var(--bg);color:var(--fg);font:14px/1.55 ui-sans-serif,-apple-system,system-ui,sans-serif;padding:26px 22px 50px;max-width:1080px;margin:0 auto}
+  h1{font-size:19px;font-weight:600;margin:0 0 6px;letter-spacing:-.01em}
+  .sub{color:var(--muted);margin:0 0 20px;max-width:64ch;font-size:13px}
+  #stage{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;position:relative;aspect-ratio:1/1;max-width:620px;margin:0 auto}
+  #stage canvas{display:block;width:100%;height:100%;cursor:grab}
+  #stage canvas:active{cursor:grabbing}
+  #hint{position:absolute;left:14px;bottom:12px;font-size:11px;color:var(--muted);pointer-events:none;letter-spacing:.02em}
+  #err{color:#c0392b;font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap;padding:16px}
+  .bar{display:flex;gap:18px;justify-content:center;flex-wrap:wrap;margin:18px auto 0;max-width:620px}
+  .bar label{font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:7px}
+  input[type=range]{width:110px}
+</style>
+
+<h1>The same spec, as geometry instead of drawing</h1>
+<p class="sub">Nothing here is a gradient pretending to be metal. The indices, numerals and hands are extruded solids with polished-steel shading; the dauphine hands are two facets meeting at a ridge, which is why they flash as they sweep. Printed elements stay a flat texture, as they are on the real dial. Drag to tilt and watch the light move.</p>
+
+<div id="stage"><div id="hint">drag to tilt &middot; scroll to zoom</div></div>
+<div class="bar">
+  <label>light angle <input id="lx" type="range" min="-180" max="180" value="-38"></label>
+  <label>exposure <input id="ex" type="range" min="40" max="220" value="93"></label>
+  <label>time <input id="tt" type="range" min="0" max="719" value="0"><span id="tl"></span></label>
+</div>
+
+<script type="importmap">
+{"imports":{"three":"./vendor/three.module.js"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from './vendor/OrbitControls.js';
+import { FontLoader } from './vendor/FontLoader.js';
+import { TextGeometry } from './vendor/TextGeometry.js';
+
+const stage = document.getElementById('stage');
+const fail = m => { stage.innerHTML = '<div id="err">'+m+'</div>'; };
+
+try {
+
+const R = 35.5;              // dial radius, world units
+const D = 87;                // design radius (same numbers as the 2D spec)
+const U = R / D;             // design -> world
+const u = n => n * U;
+
+/* ---------- spec (unchanged from the 2D extraction) ---------- */
+const SPEC = {
+  dial:{color:'#f1efe9'},
+  dateRing:{to:31, radius:.842, accent:{31:'#c3352c'}, color:'#3a3833'},
+  minuteTrack:{radius:.795},
+  markers:{arabic:{at:[12,3,9], radius:.635}, index:{at:[1,2,4,5,7,8,10,11]}, omit:[6]},
+  apertures:[{x:-.15,y:-.235},{x:.15,y:-.235}],
+  moonphase:{cy:.345, r:.235, window:.165, sky:'#1b2c72'},
+  logo:{y:-.45},
+  text:[{content:'JAEGER-LECOULTRE',y:-.355,size:.048,track:1.05},
+        {content:'AUTOMATIQUE',y:.50,size:.034,track:.9},
+        {content:'SWISS · MADE',y:.665,size:.030,track:1.8},
+        {content:'QUANTIEME à DATE SAUTANTE',curved:true,radius:.972,size:.036}],
+  marks:[{at:220,r:.968},{at:140,r:.968}],
+  hands:{hour:'dauphine',minute:'dauphine',pointer:{reach:.80,tip:'#c3352c'}}
+};
+
+/* ---------- printed layer, drawn in design units on a canvas ---------- */
+function printedTexture(){
+  const S = 2048, c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d');
+  const k = (S/2) / D;
+  g.translate(S/2, S/2); g.scale(k, k);
+  const F = 'ui-sans-serif, -apple-system, Helvetica, Arial, sans-serif';
+  const P = (a,r) => [Math.sin(a*Math.PI/180)*r, -Math.cos(a*Math.PI/180)*r];
+
+  const grad = g.createRadialGradient(-D*.10, -D*.18, D*.06, 0, 0, D*1.02);
+  grad.addColorStop(0,'#fbfaf7'); grad.addColorStop(.58, SPEC.dial.color); grad.addColorStop(1,'#dcd7ce');
+  g.fillStyle = grad; g.beginPath(); g.arc(0,0,D,0,7); g.fill();
+
+  g.save(); g.beginPath(); g.arc(0,0,D,0,7); g.clip();
+  for(let r=9;r<D;r+=1.15){
+    g.strokeStyle='rgba(255,255,255,.30)'; g.lineWidth=.42;
+    g.beginPath(); g.arc(0,0,r,0,7); g.stroke();
+    g.strokeStyle='rgba(150,144,133,.13)'; g.lineWidth=.30;
+    g.beginPath(); g.arc(0,0,r+.58,0,7); g.stroke();
+  }
+  g.restore();
+
+  // date ring
+  const drR = D*SPEC.dateRing.radius, N = SPEC.dateRing.to;
+  g.textAlign='center'; g.textBaseline='middle';
+  for(let d=1; d<=N; d++){
+    const a=(d%N)*(360/N), [x,y]=P(a,drR);
+    g.save(); g.translate(x,y); g.rotate(a*Math.PI/180);
+    g.fillStyle = SPEC.dateRing.accent[d] || SPEC.dateRing.color;
+    g.font = `${d===31?600:400} 5.4px ${F}`;
+    g.fillText(String(d), 0, 0); g.restore();
+  }
+
+  // minute track
+  const mtR = D*SPEC.minuteTrack.radius;
+  for(let i=0;i<60;i++){
+    const a=i*6, maj=i%5===0, [x1,y1]=P(a,mtR), [x2,y2]=P(a,mtR-(maj?3.6:2));
+    g.strokeStyle = maj ? 'rgba(58,55,46,.78)' : 'rgba(58,55,46,.48)';
+    g.lineWidth = maj ? .8 : .42;
+    g.beginPath(); g.moveTo(x1,y1); g.lineTo(x2,y2); g.stroke();
+  }
+  g.strokeStyle='rgba(120,114,102,.55)'; g.lineWidth=.4;
+  g.beginPath(); g.arc(0,0,mtR-4.8,0,7); g.stroke();
+
+  // moon window
+  const M = SPEC.moonphase, mcy = D*M.cy, mr = D*M.r, wr = D*M.window, wcy = mcy - mr*.24;
+  g.save(); g.beginPath();
+  g.arc(0, wcy, wr, Math.PI, 0); g.lineTo(wr, wcy + wr*.72); g.lineTo(-wr, wcy + wr*.72); g.closePath();
+  g.clip();
+  const sky = g.createRadialGradient(0, wcy - wr*.4, wr*.1, 0, wcy, wr*1.25);
+  sky.addColorStop(0,'#3450bd'); sky.addColorStop(.55, M.sky); sky.addColorStop(1,'#0e1848');
+  g.fillStyle = sky; g.fillRect(-wr, wcy-wr, wr*2, wr*2.2);
+  [[-9.5,-6.5],[5,-9.5],[10,-2],[-5,1.5],[2.5,3.5],[-11,-1.5],[8.5,3.5],[-2.5,-10.5],[11.5,-6.5],[-12,-5],[4.5,-3.5],[-7,5.5]]
+    .forEach(([sx,sy],i)=>{ g.fillStyle=`rgba(255,255,255,${i%2?.92:.62})`;
+      g.beginPath(); g.arc(sx, wcy+sy, i%3===0?.66:.42, 0, 7); g.fill(); });
+  const mg = g.createRadialGradient(-wr*.16, wcy-wr*.30, wr*.05, 0, wcy-wr*.16, wr*.5);
+  mg.addColorStop(0,'#ffffff'); mg.addColorStop(1,'#ddd8c9');
+  g.fillStyle = mg; g.beginPath(); g.arc(0, wcy-wr*.16, wr*.44, 0, 7); g.fill();
+  g.restore();
+
+  // aperture recesses
+  const now = new Date();
+  const DAY=['SUN','MON','TUE','WED','THU','FRI','SAT'][now.getDay()];
+  const MON=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'][now.getMonth()];
+  SPEC.apertures.forEach((ap,i)=>{
+    const ax=D*ap.x, ay=D*ap.y, aw=20, ah=10.5;
+    g.fillStyle='#e9e6de'; g.fillRect(ax-aw/2, ay-ah/2, aw, ah);
+    g.fillStyle='rgba(90,85,74,.30)'; g.fillRect(ax-aw/2, ay-ah/2, aw, 1.1);
+    g.fillStyle='#33322e'; g.font=`500 6.6px ${F}`;
+    g.fillText(i?MON:DAY, ax, ay+.3);
+  });
+
+  // brand, logo, lines
+  g.fillStyle='#3a3833';
+  const line=(t,y,size,track)=>{
+    g.font=`500 ${size}px ${F}`;
+    const chars=[...t]; const w=chars.reduce((s,ch)=>s+g.measureText(ch).width+track,0)-track;
+    let x=-w/2;
+    chars.forEach(ch=>{ const cw=g.measureText(ch).width; g.fillText(ch, x+cw/2, y); x+=cw+track; });
+  };
+  SPEC.text.filter(t=>!t.curved).forEach(t=>line(t.content, D*t.y, D*t.size, t.track));
+  g.strokeStyle='rgba(87,84,75,.85)'; g.lineWidth=.45;
+  g.beginPath(); g.arc(0, D*SPEC.logo.y, 5, 0, 7); g.stroke();
+  g.font=`500 5.6px Georgia, serif`; g.fillText('JL', 0, D*SPEC.logo.y+.2);
+
+  // curved flange text
+  const ct = SPEC.text.find(t=>t.curved), cr = D*ct.radius, cs = D*ct.size;
+  g.font=`400 ${cs}px ${F}`;
+  const chars=[...ct.content], step=(cs*.66)/cr*180/Math.PI, start=180+(chars.length-1)*step/2;
+  chars.forEach((ch,i)=>{
+    const a=start-i*step, [x,y]=P(a,cr);
+    g.save(); g.translate(x,y); g.rotate((a-180)*Math.PI/180); g.fillText(ch,0,0); g.restore();
+  });
+
+  // red flanking arrows
+  SPEC.marks.forEach(m=>{
+    const [x,y]=P(m.at, D*m.r);
+    g.save(); g.translate(x,y); g.rotate(m.at*Math.PI/180);
+    g.fillStyle='#c3352c'; g.beginPath(); g.moveTo(0,-2.2); g.lineTo(1.9,1.5); g.lineTo(-1.9,1.5);
+    g.closePath(); g.fill(); g.restore();
+  });
+
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+function grainTexture(){
+  const S = 1024, c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.fillStyle = '#b4b4b4'; g.fillRect(0,0,S,S);
+  g.translate(S/2, S/2);
+  for(let i=0;i<2600;i++){
+    const a = Math.random()*Math.PI*2, r = Math.sqrt(Math.random())*S/2;
+    const v = 150 + Math.random()*105;
+    g.strokeStyle = `rgba(${v},${v},${v},.5)`;
+    g.lineWidth = .5 + Math.random()*.7;
+    g.beginPath(); g.arc(0, 0, r, a, a + .012 + Math.random()*.05); g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.anisotropy = 8;
+  return t;
+}
+
+/* ---------- renderer ---------- */
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = .93;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+stage.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const pmrem = new THREE.PMREMGenerator(renderer);
+function studio(){
+  const s = new THREE.Scene();
+  const box = (w,h,d,x,y,z,c,i)=>{
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d),
+      new THREE.MeshBasicMaterial({ color:new THREE.Color(c).multiplyScalar(i) }));
+    m.position.set(x,y,z); s.add(m); return m;
+  };
+  // soft gradient panel: a real diffuser has falloff, a flat white box does not
+  const soft = (w,h,x,y,z,i,ry)=>{
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    const q = cv.getContext('2d');
+    const gr = q.createRadialGradient(128,120,8,128,128,150);
+    gr.addColorStop(0,'#ffffff'); gr.addColorStop(.42,'#dcdcdc');
+    gr.addColorStop(.78,'#6a6a6a'); gr.addColorStop(1,'#0e0e10');
+    q.fillStyle = gr; q.fillRect(0,0,256,256);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w,h),
+      new THREE.MeshBasicMaterial({ map:new THREE.CanvasTexture(cv),
+        color:new THREE.Color(i,i,i), side:THREE.DoubleSide }));
+    m.position.set(x,y,z); if(ry) m.rotation.y = ry;
+    s.add(m); return m;
+  };
+  const room = new THREE.Mesh(new THREE.BoxGeometry(60,40,60),
+    new THREE.MeshBasicMaterial({ color:0x2a2c30, side:THREE.BackSide }));
+  s.add(room);
+  soft(54, 44,  0,  4,  26.5, 5.6);              // diffuser facing the dial
+  soft(30, 26, -22,  6,  14,   3.4, Math.PI/3);  // left rake
+  box(34, .4, 22,  0, 19.6,  2, 0xffffff, 7.0);   // overhead softbox
+  box(.4, 22, 26, -29.6, 4,  0, 0xf6f8ff, 5.2);   // left panel
+  box(.4, 16, 20,  29.6, 2,  4, 0xfff4e8, 3.0);   // warm right kicker
+  box(24, 14, .4,  0, 3, -29.6, 0xffffff, 2.2);   // back fill
+  box(20, .4, 14,  0,-19.6,  0, 0x3a3d44, 1.0);   // floor bounce
+  return s;
+}
+scene.environment = pmrem.fromScene(studio(), 0.028).texture;
+
+const camera = new THREE.PerspectiveCamera(19, 1, 1, 2000);
+camera.position.set(0, 0, 272);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = .07;
+controls.minDistance = 150; controls.maxDistance = 520;
+controls.enablePan = false;
+
+const key = new THREE.DirectionalLight(0xffffff, 2.6);
+key.position.set(-70, 110, 90); scene.add(key);
+const rim = new THREE.DirectionalLight(0xdfe6f2, 1.0);
+rim.position.set(80, -60, 60); scene.add(rim);
+scene.add(new THREE.AmbientLight(0xffffff, .28));
+
+const watch = new THREE.Group(); scene.add(watch);
+
+/* ---------- materials ---------- */
+const steel = new THREE.MeshPhysicalMaterial({ color:0xf7f9fc, metalness:1, roughness:.055, envMapIntensity:1.9 });
+const steelSoft = new THREE.MeshPhysicalMaterial({ color:0xf3f6fa, metalness:1, roughness:.13, envMapIntensity:1.7 });
+const blued = new THREE.MeshPhysicalMaterial({ color:0x2c4183, metalness:1, roughness:.15, envMapIntensity:1.4 });
+const red = new THREE.MeshStandardMaterial({ color:0xc3352c, metalness:.2, roughness:.45 });
+
+/* ---------- dial plate ---------- */
+const plate = new THREE.Mesh(
+  new THREE.CircleGeometry(R, 192),
+  new THREE.MeshPhysicalMaterial({
+    map: printedTexture(), roughnessMap: grainTexture(),
+    metalness:.42, roughness:.62,
+    clearcoat:.30, clearcoatRoughness:.30, envMapIntensity:.72
+  })
+);
+plate.position.z = 1.0; watch.add(plate);
+
+/* ---------- applied dart indices ---------- */
+{
+  const s = new THREE.Shape();
+  s.moveTo(u(-2.25), u(67)); s.lineTo(u(2.25), u(67)); s.lineTo(0, u(51.5)); s.closePath();
+  const geo = new THREE.ExtrudeGeometry(s, { depth:.34, bevelEnabled:true, bevelSize:.13, bevelThickness:.13, bevelSegments:2 });
+  SPEC.markers.index.at.forEach(h=>{
+    const m = new THREE.Mesh(geo, steel);
+    m.position.z = 1.02; m.rotation.z = -h*30*Math.PI/180; watch.add(m);
+  });
+}
+
+/* ---------- applied Arabic numerals ---------- */
+{
+  const font = await new FontLoader().loadAsync('./vendor/helvetiker.json');
+  const arR = u(D*SPEC.markers.arabic.radius);
+  SPEC.markers.arabic.at.forEach(h=>{
+    const geo = new TextGeometry(String(h), {
+      font, size:u(13.6), depth:.30, curveSegments:10,
+      bevelEnabled:true, bevelSize:.085, bevelThickness:.085, bevelSegments:2
+    });
+    geo.computeBoundingBox();
+    const b = geo.boundingBox;
+    geo.translate(-(b.max.x+b.min.x)/2, -(b.max.y+b.min.y)/2, 0);
+    const a = h*30*Math.PI/180;
+    const m = new THREE.Mesh(geo, steelSoft);
+    m.position.set(Math.sin(a)*arR, Math.cos(a)*arR, 1.02);
+    watch.add(m);
+  });
+}
+
+/* ---------- aperture frames + moon ring ---------- */
+function ringShape(w,h,t,r){
+  const rr=(sh,W,H,RD)=>{ sh.moveTo(-W/2+RD,-H/2); sh.lineTo(W/2-RD,-H/2); sh.quadraticCurveTo(W/2,-H/2,W/2,-H/2+RD);
+    sh.lineTo(W/2,H/2-RD); sh.quadraticCurveTo(W/2,H/2,W/2-RD,H/2); sh.lineTo(-W/2+RD,H/2);
+    sh.quadraticCurveTo(-W/2,H/2,-W/2,H/2-RD); sh.lineTo(-W/2,-H/2+RD); sh.quadraticCurveTo(-W/2,-H/2,-W/2+RD,-H/2); };
+  const s=new THREE.Shape(); rr(s,w+t*2,h+t*2,r+t);
+  const hole=new THREE.Path(); rr(hole,w,h,r); s.holes.push(hole);
+  return s;
+}
+SPEC.apertures.forEach(ap=>{
+  const geo = new THREE.ExtrudeGeometry(ringShape(u(20),u(10.5),u(1.1),u(.7)),
+    { depth:.30, bevelEnabled:true, bevelSize:.07, bevelThickness:.07, bevelSegments:1 });
+  const m = new THREE.Mesh(geo, steelSoft);
+  m.position.set(u(D*ap.x), -u(D*ap.y), 1.02); watch.add(m);
+});
+{
+  const mr = u(D*SPEC.moonphase.r);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(mr, .22, 8, 160), steelSoft);
+  ring.position.set(0, -u(D*SPEC.moonphase.cy), 1.05); watch.add(ring);
+}
+
+/* ---------- hands: two facets meeting at a ridge ---------- */
+function dauphine(len, tail, w, wy, h){
+  const T=[0,len,h], B=[0,-tail,h], L=[-w,wy,0], Rt=[w,wy,0], T0=[0,len,0], B0=[0,-tail,0];
+  const tri=(a,b,c)=>[...a,...b,...c];
+  const v = new Float32Array([
+    ...tri(T,L,B), ...tri(T,B,Rt),
+    ...tri(T0,B0,L), ...tri(T0,Rt,B0)
+  ]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(v,3));
+  g.computeVertexNormals();
+  return g;
+}
+const hourHand = new THREE.Mesh(dauphine(u(43.5), u(4.8), u(4.2), u(7.4), .62), steel);
+const minHand  = new THREE.Mesh(dauphine(u(64.0), u(7.0), u(3.4), u(10.9), .55), steel);
+hourHand.position.z = 2.5; minHand.position.z = 3.3;
+watch.add(hourHand, minHand);
+
+const dateHand = new THREE.Group();
+{
+  const pr = u(D*SPEC.hands.pointer.reach);
+  const shaft = new THREE.Mesh(new THREE.BoxGeometry(u(1.5), pr+u(8), .34), blued);
+  shaft.position.y = (pr-u(8))/2 - u(2.5);
+  const tipS = new THREE.Shape();
+  tipS.moveTo(0, pr); tipS.lineTo(u(2.7), pr-u(6)); tipS.lineTo(u(-2.7), pr-u(6)); tipS.closePath();
+  const tip = new THREE.Mesh(new THREE.ExtrudeGeometry(tipS,{depth:.34,bevelEnabled:false}), red);
+  dateHand.add(shaft, tip); dateHand.position.z = 1.9;
+}
+watch.add(dateHand);
+const cap = new THREE.Mesh(new THREE.CylinderGeometry(u(2.1), u(2.1), .7, 32), steel);
+cap.rotation.x = Math.PI/2; cap.position.z = 3.9; watch.add(cap);
+
+/* ---------- case ---------- */
+{
+  const pts = [[35.4,1.0],[36.2,2.7],[38.0,3.7],[40.5,3.5],[42.3,2.2],[43.0,.4],
+               [43.0,-2.0],[42.2,-4.6],[40.0,-6.1],[30.0,-6.9],[12.0,-7.1],[0,-7.2]]
+              .map(([x,y])=>new THREE.Vector2(x,y));
+  const geo = new THREE.LatheGeometry(pts, 192);
+  geo.rotateX(Math.PI/2);
+  const caseMat = new THREE.MeshPhysicalMaterial({ color:0xf4f7fb, metalness:1, roughness:.035, envMapIntensity:2.0 });
+  watch.add(new THREE.Mesh(geo, caseMat));
+
+  const cp = [[0,2.7],[9,2.68],[18,2.58],[26,2.36],[31,2.05],[34.4,1.65],[35.4,1.2]]
+             .map(([x,y])=>new THREE.Vector2(x,y));
+  const cg = new THREE.LatheGeometry(cp, 160); cg.rotateX(Math.PI/2);
+  watch.add(new THREE.Mesh(cg, new THREE.MeshPhysicalMaterial({
+    metalness:0, roughness:.012, transmission:.995, thickness:.18, ior:1.47,
+    transparent:true, envMapIntensity:.30, clearcoat:.22, clearcoatRoughness:.04
+  })));
+
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.4, 4.4, 28), steel);
+  crown.rotation.z = Math.PI/2; crown.position.set(45.4, 0, 0); watch.add(crown);
+}
+
+/* ---------- loop ---------- */
+const lx = document.getElementById('lx'), ex = document.getElementById('ex');
+const tt = document.getElementById('tt'), tl = document.getElementById('tl');
+let manual = false;
+tt.addEventListener('input', ()=>{ manual = true; });
+
+function resize(){
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w/h; camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(stage); resize();
+
+function frame(){
+  const a = +lx.value * Math.PI/180;
+  key.position.set(Math.sin(a)*130, Math.cos(a)*130, 95);
+  renderer.toneMappingExposure = +ex.value/100;
+
+  let mins;
+  if(manual){ mins = +tt.value; }
+  else { const n = new Date(); mins = (n.getHours()%12)*60 + n.getMinutes() + n.getSeconds()/60; tt.value = Math.floor(mins); }
+  const hh = mins/720*Math.PI*2, mh = (mins%60)/60*Math.PI*2;
+  const H = Math.floor(mins/60)||12, Mn = Math.floor(mins%60);
+  tl.textContent = `${H}:${String(Mn).padStart(2,'0')}`;
+  hourHand.rotation.z = -hh; minHand.rotation.z = -mh;
+  dateHand.rotation.z = -(new Date().getDate()%31)*(2*Math.PI/31);
+
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+frame();
+
+} catch(e){ fail('Failed: '+e.message+'\n'+(e.stack||'')); }
+</script>
