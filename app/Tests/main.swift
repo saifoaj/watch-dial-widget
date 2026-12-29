@@ -50,6 +50,31 @@ for today in [342.0, 63, 135, 225, 360] {
     check(near(arrive[16]! - leaving, 0.1, 0.003), "  15 to 16 in \(String(format: "%.3f", arrive[16]! - leaving)) s, about \(Int(((arrive[16]! - leaving) * 120).rounded())) frames; whole show \(String(format: "%.1f", Quantieme.length)) s")
 }
 
+print("the show")
+for strap in [true, false] {
+    let demo = Quantieme(from: 261, today: 261), show = Show(demo: demo, x: 186, y: 221, unit: 110, width: 1512, height: 982, strap: strap), dt = 1.0 / 240
+    let film = (0..<Int(Show.length / dt)).map { show.scene(at: Double($0) * dt)! }, a = film.first!, z = film.last!
+    func home(_ s: Scene) -> Bool { abs(s.x - 186) < 0.1 && abs(s.y - 221) < 0.1 && abs(s.unit - 110) < 0.05 && abs(s.roll) < 0.02 && s.blur < 0.01 && s.dim < 0.01 && s.key > 0.99 && s.focus < 0.01 && s.flash < 0.01 && abs(s.strap - (strap ? 1 : 0)) < 0.01 }
+    check(home(a) && home(z) && show.scene(at: Show.length) == nil && abs(z.hand.truncatingRemainder(dividingBy: 360) - 261) < 0.01, "\(strap ? "on its strap" : "watch only"): starts and ends exactly as the desktop shows it")
+    var jump = 0.0, swell = 0.0, same = true
+    for i in 1..<film.count {
+        let t = Double(i) * dt, p = film[i - 1], s = film[i]; if abs(t - Show.leapEnd) > dt { jump = max(jump, hypot(s.x - p.x, s.y - p.y)); swell = max(swell, abs(log(s.unit / p.unit))) }
+        if t >= Show.lead, let q = demo.angle(at: t - Show.lead), abs(q - s.hand) > 1e-9 { same = false }
+    }
+    check(jump < 9 && swell < 0.02, String(format: "the camera never jumps: at most %.1f pt in 1/240 s", jump)); check(same, "the date hand keeps to the agreed timing throughout")
+    let close = show.scene(at: Show.leapEnd - 0.12)!, black = show.scene(at: Show.lead)!
+    let fits = [135.0, 225].allSatisfy { let r = $0 * .pi / 180, x = close.x + 1.15 * close.unit * sin(r), y = close.y - 1.15 * close.unit * cos(r); return x > 0 && x < 1512 && y > 0 && y < 982 }
+    check(fits && close.focus > 0.99 && close.unit > 1.5 * black.unit, "the 15th and the 16th are both in the close-up"); check(black.dim == 1 && abs(black.x - 756) < 0.5 && abs(black.y - 491) < 0.5, "centred on black when the days begin")
+    var worst = 0.0, ends = true
+    for c in stride(from: 0.02, to: Show.length, by: 0.37) {
+        var s = show; s.cut = c; let b = s.scene(at: c)!, n = s.scene(at: c + 0.004)!; worst = max(worst, hypot(b.x - n.x, b.y - n.y)); let e = s.scene(at: c + Show.escape - 1e-4)!
+        if !home(e) || abs(e.hand.truncatingRemainder(dividingBy: 360) - 261) > 0.01 || s.scene(at: c + Show.escape) != nil || n.hand < b.hand - 1e-9 { ends = false }
+    }
+    check(ends && worst < 9, "cut short at any moment, it glides home and the hand moves on to today")
+    var quiet = show; quiet.calm = true
+    check(stride(from: 0, to: Show.length, by: 0.1).allSatisfy { let s = quiet.scene(at: $0)!; return s.x == 186 && s.unit == 110 && s.flash == 0 && s.sparks < 0 }, "with Reduce Motion the watch stays where it is")
+}
+
 print("phone schedule")
 for start in [at(2026, 12, 29, 21, 40, 7), at(2027, 1, 14, 9, 12), at(2027, 2, 28, 23, 58, 30)] {
     let e = Schedule.moments(from: start, days: 2, calendar: cal); var worst = 0.0, same = true, k = 0

@@ -307,19 +307,34 @@ vertex VOut quadV(uint i [[vertex_id]], constant Params &P [[buffer(0)]]) { floa
 
 constant float Z_DATE = .034, Z_HOUR = .060, Z_MIN = .088, Z_SEC = .020, Z_CAP = .104;
 
+/// Could the date hand, crossing `dateSpan` degrees in this frame, come within `margin` of p?
+static bool inSweep(float2 p, float margin, constant Params &P) {
+    float r = length(p); if (r < .24f) return true;
+    float a = atan2(p.x, -p.y) * 180 / PI - P.date; a -= 360 * round(a / 360);
+    return abs(a) < P.dateSpan * .5f + (margin + .075f) / r * 180 / PI;
+}
+
 /// share of the softbox's light reaching p at height z that the hands above it block
 static float shade(float2 p, float z, int level, constant Params &P, float dither) {
+    // a hand farther away than its shadow can reach is left out of all the samples below
+    bool near[4];
+    #define NEAR(I, L, Z, D) { float2 q = p + float2(-.16, -.62) * (Z - z); near[I] = level < L && z < Z - .001 && (D) < 1.27f * (Z - z) + .01f; }
+    NEAR(0, 1, Z_SEC, smallSeconds(q, P.seconds).d)
+    NEAR(1, 2, Z_DATE, P.dateSpan < .25f ? dateHand(q, P.date).d : inSweep(q, 1.27f * (Z_DATE - z), P) ? 0.f : 9.f)
+    NEAR(2, 3, Z_HOUR, dauphine(q, P.hour, .655, .080, .165, .080, .340).d)
+    NEAR(3, 4, Z_MIN, dauphine(q, P.minute, .982, .076, .152, .094, .508).d)
+    if (!(near[0] || near[1] || near[2] || near[3])) return 1;
     float lit = 0; const int N = 56;
     for (int i = 0; i < N; i++) {
         float r = sqrt((i + .5) / N) * 1.25, a = i * 2.39996 + dither * 6.2831;
         // key light sits above centre, so shadows fall down the dial
         float2 s = float2(cos(a), sin(a)) * r + float2(-.16, -.62);
         float b = 0;
-        #define UNDER(Z, D) { float2 q = p + s * (Z - z); if (z < Z - .001) b = max(b, smoothstep(.0015f, -.0015f, D)); }
-        if (level < 1) UNDER(Z_SEC, smallSeconds(q, P.seconds).d)
-        if (level < 2) UNDER(Z_DATE, dateHand(q, P.date + P.dateSpan * (fract(i * .618034f) - .5f)).d)
-        if (level < 3) UNDER(Z_HOUR, dauphine(q, P.hour, .655, .080, .165, .080, .340).d)
-        if (level < 4) UNDER(Z_MIN, dauphine(q, P.minute, .982, .076, .152, .094, .508).d)
+        #define UNDER(Z, D) { float2 q = p + s * (Z - z); b = max(b, smoothstep(.0015f, -.0015f, D)); }
+        if (near[0]) UNDER(Z_SEC, smallSeconds(q, P.seconds).d)
+        if (near[1]) UNDER(Z_DATE, dateHand(q, P.date + P.dateSpan * (fract(i * .618034f) - .5f)).d)
+        if (near[2]) UNDER(Z_HOUR, dauphine(q, P.hour, .655, .080, .165, .080, .340).d)
+        if (near[3]) UNDER(Z_MIN, dauphine(q, P.minute, .982, .076, .152, .094, .508).d)
         lit += 1 - b;
     }
     return lit / N;
@@ -360,16 +375,8 @@ static float4 spriteOf(int id, float2 p, float px, constant Params &P, constant 
     return a > 0 ? float4(handColour(k, p, z, 9, P, table, 0) * a, a) : float4(0);
 }
 
-fragment float4 quadF(VOut in [[stage_in]], texture2d<float> base [[texture(0)]],
-                      constant Params &P [[buffer(0)]], constant float *table [[buffer(1)]]) {
-    constexpr sampler smp(filter::linear, mip_filter::linear);
-    float2 p = in.p; float px = fwidth(p.x);
-    if (P.sprite > 0) {
-        float4 s = spriteOf(int(P.sprite), p, px, P, table); float3 c = tone(s.rgb / max(s.a, 1e-4f), P.exposure);
-        return float4(saturate(select(1.055 * pow(max(c, 0.f), 1/2.4) - .055, 12.92 * c, c < .0031308)) * s.a, s.a);
-    }
-    float4 b = base.sample(smp, p / (2*VIEW) + .5);
-    float dither = hash(uint2(in.pos.xy));
+/// The baked dial `b` at p with the live hands over it: linear light, and the watch's own coverage.
+static float4 withHands(float2 p, float px, float4 b, constant Params &P, constant float *table, float dither) {
     float3 c = b.rgb / max(b.a, 1e-4f);
     float r = length(p);
     if (r < 1.2 && P.hideHands == 0) {
@@ -377,7 +384,7 @@ fragment float4 quadF(VOut in [[stage_in]], texture2d<float> base [[texture(0)]]
         #define OVER(K, Z, L) { Hand k = K; float a = saturate(.5 - k.d / px); if (a > 0) c = mix(c, handColour(k, p, Z, L, P, table, dither), a); }
         OVER(smallSeconds(p, P.seconds), Z_SEC, 1)
         if (P.dateSpan < .25) OVER(dateHand(p, P.date), Z_DATE, 2)
-        else if (r < 1.10) {               // too fast to freeze: spread the hand over the arc it crosses in this frame
+        else if (r < 1.10 && inSweep(p, px, P)) {               // too fast to freeze: spread the hand over the arc it crosses in this frame
             const int N = 40; float cover = 0, best = 0; float3 base = 0; Hand hand = dateHand(p, P.date);
             for (int i = 0; i < N; i++) {
                 Hand k = dateHand(p, P.date + P.dateSpan * ((i + dither) / N - .5f)); float a = saturate(.5 - k.d / px);
@@ -395,8 +402,21 @@ fragment float4 quadF(VOut in [[stage_in]], texture2d<float> base [[texture(0)]]
           float ring = saturate(.5 - (cd - .0022f) / px); c = mix(c, c * .42, ring);
           float a = saturate(.5 - cd / px); if (a > 0) c = mix(c, handColour(k, p, Z_CAP, 5, P, table, dither), a); }
     }
+    return float4(c, b.a);
+}
+
+fragment float4 quadF(VOut in [[stage_in]], texture2d<float> base [[texture(0)]],
+                      constant Params &P [[buffer(0)]], constant float *table [[buffer(1)]]) {
+    constexpr sampler smp(filter::linear, mip_filter::linear);
+    float2 p = in.p; float px = fwidth(p.x);
+    if (P.sprite > 0) {
+        float4 s = spriteOf(int(P.sprite), p, px, P, table); float3 c = tone(s.rgb / max(s.a, 1e-4f), P.exposure);
+        return float4(saturate(select(1.055 * pow(max(c, 0.f), 1/2.4) - .055, 12.92 * c, c < .0031308)) * s.a, s.a);
+    }
+    float dither = hash(uint2(in.pos.xy));
+    float4 w = withHands(p, px, base.sample(smp, p / (2*VIEW) + .5), P, table, dither); float3 c = w.rgb;
     c = tone(c, P.exposure) + (dither - .5) / 255;
-    float alpha = b.a;
+    float alpha = w.a;
     // soft contact shadow on the desktop
     float sh = .42 * exp(-pow(max(0.f, length(p - float2(0, .018)) - 1.375) / .028, 2.f)) ;
     float outA = alpha + (1 - alpha) * sh;

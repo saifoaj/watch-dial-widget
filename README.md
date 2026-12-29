@@ -13,11 +13,15 @@ or endorsed by any watchmaker.
 - The date hand points round the outer ring and jumps across the foot of the dial from the 15th to
   the 16th. Day, month and moon phase follow the calendar.
 - It sits on the desktop, above the wallpaper and below your windows. Drag it anywhere;
-  right-click for size, background, Open at Login and Quit.
-- The background is a tile as wide, and as round at the corners, as Apple's own desktop widgets:
-  midnight blue, glass, black, or none.
-- Right-click also plays the *quantième à date sautante*: up to 31, quickly through 1 to 10, slower
-  and slower to 15, then the leap to 16 in a tenth of a second, and back to today. And it opens a
+  right-click for size, style, Open at Login and Quit.
+- By default it lies on the desktop as a whole watch: lugs, crown and an alligator strap that runs
+  off the top and bottom of the screen. Right-click > Style has the watch alone, or a tile as wide,
+  and as round at the corners, as Apple's own desktop widgets.
+- Right-click also plays the *quantième à date sautante* as a short film. The watch lifts off the
+  desktop to the middle of a blacked-out screen, a light runs round the bezel and across the dial,
+  and the camera closes in as the hand goes up to 31, quickly through 1 to 10, slower
+  and slower to 15, then the leap to 16 in a tenth of a second, and back to today. Click or press
+  Escape to skip. With Reduce Motion on, the watch stays where it is. The menu also opens a
   guide that shows, step by step, how to bring the moon phase of the real watch back into step, with
   the exact number of presses.
 - At midnight after the 15th the hand makes the same leap. On other nights it creeps over in under

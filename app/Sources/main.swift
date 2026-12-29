@@ -24,6 +24,28 @@ if let out = option("--snapshot") {
     print(String(format: "setup %.2fs  bake %.2fs  draw %.3fs", t1.timeIntervalSince(t0), t2.timeIntervalSince(t1), Date().timeIntervalSince(t2)))
     exit(0)
 }
+if let out = option("--body") {
+    // the whole watch with its strap, `--size` pixels to a dial unit, `--reach` units up and down
+    let r = try Renderer(resources: resources, signature: signature), m = Movement(instant ?? Date()), u = Double(option("--size") ?? "") ?? 185.5, reach = Double(option("--reach") ?? "") ?? 3.2
+    let t0 = Date(), b = r.bakeBody(samples: 64); print(String(format: "strap %.2f s", Date().timeIntervalSince(t0))); r.use(r.bake(m, samples: 128))
+    let w = Int(3.5 * u), h = Int(2 * reach * u), side = Int(2.92 * u), strap = r.bodyPicture(b, width: w, height: h, rect: SIMD4(0, 0, 1.75, Float(reach))), face = r.snapshot(m, size: side)
+    let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    c.draw(strap, in: CGRect(x: 0, y: 0, width: w, height: h)); c.draw(face, in: CGRect(x: (w - side) / 2, y: (h - side) / 2, width: side, height: side)); writePNG(c.makeImage()!, out); exit(0)
+}
+if let dir = option("--show") {
+    // the show at the size of a 1512 x 982 point screen: frames at `--at 0.5,1.2`, and what every frame costs to draw
+    let r = try Renderer(resources: resources, signature: signature); var m = Movement(instant ?? Date()); r.use(r.bake(m, samples: 128)); let t0 = Date(), body = r.bakeBody(), fine = r.bakeCloseUp()
+    print(String(format: "strap, both sizes: %.2f s", Date().timeIntervalSince(t0)))
+    let show = Show(demo: Quantieme(from: m.date, today: m.date), x: 186, y: 221, unit: 310 / 2.804, width: 1512, height: 982, strap: !args.contains("--bare")), wanted = (option("--at") ?? "").split(separator: ",").compactMap { Double($0) }
+    var costs = [(Double, Double)](), last = m.date, i = 0, k = 0; let start = m.seconds
+    while let s = show.scene(at: Double(i) / 120) {
+        let t = Double(i) / 120, keep = k < wanted.count && t >= wanted[k] - 1e-6; m.seconds = start + (t * 8).rounded(.down) * 0.75
+        if let im = r.stagePicture(m, s, sweep: max(0, s.hand - last), body: body, fine: fine, scale: 2, width: 3024, height: 1964, picture: keep) { writePNG(im, "\(dir)/show-\(String(format: "%05.2f", wanted[k])).png"); print(String(format: "%.2f s: hand %.1f, %.0f pt across, blur %.2f, dim %.2f", t, s.hand.truncatingRemainder(dividingBy: 360), s.unit * 2.804, s.blur, s.dim)); k += 1 }
+        costs.append((r.cost * 1000, t)); last = s.hand; i += 1
+    }
+    let c = costs.map(\.0).sorted(), w = costs.max { $0.0 < $1.0 }!
+    print(String(format: "%d frames, %.2f s; graphics time per frame: median %.1f ms, 99%% under %.1f ms, slowest %.1f ms (at %.2f s); %d over 8.3 ms", i, Double(i) / 120, c[c.count / 2], c[c.count * 99 / 100], w.0, w.1, c.filter { $0 > 8.3 }.count)); exit(0)
+}
 if let dir = option("--film") {
     // the demonstration frame by frame, at 120 a second; keeps the frames around the leap
     let r = try Renderer(resources: resources, signature: signature); var m = Movement(instant ?? Date()); r.use(r.bake(m, samples: 128))

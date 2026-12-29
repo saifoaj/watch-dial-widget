@@ -25,8 +25,65 @@ final class ClockView: NSView {
     }
 }
 
-/// What the watch sits on. The tiles are as wide, and as round at the corners, as Apple's desktop widgets.
-enum Tile: String, CaseIterable { case midnight = "Midnight", glass = "Glass", black = "Black", none = "None" }
+/// How the watch sits on the desktop: on its strap, by itself, or on a tile as wide, and as round at the corners, as Apple's widgets.
+enum Tile: String, CaseIterable {
+    case strap = "On Its Strap", none = "Watch Only", midnight = "Midnight Tile", glass = "Glass Tile", black = "Black Tile"
+    /// No plate behind it: the watch itself is the widget.
+    var bare: Bool { self == .strap || self == .none }
+}
+
+/// The lugs, crown and strap, running from edge to edge of the screen under the watch. Drawn once, moves with the watch, ignores the mouse.
+final class StrapWindow: NSWindow {
+    private let view = ClockView(frame: .zero), renderer: Renderer
+    private var body: MTLTexture?
+    init(renderer: Renderer) {
+        self.renderer = renderer
+        super.init(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        isOpaque = false; backgroundColor = .clear; hasShadow = false; ignoresMouseEvents = true; isReleasedWhenClosed = false
+        view.metal.device = renderer.device; view.metal.pixelFormat = .bgra8Unorm; view.metal.isOpaque = false; view.metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB); contentView = view
+    }
+    /// `middle` is the dial's centre on screen and `unit` a dial unit, both in points.
+    func fit(middle: CGPoint, unit: CGFloat, screen: NSScreen) {
+        let k = screen.backingScaleFactor, w = (3.5 * unit).rounded(.up), h = screen.frame.height * 2          // reaches both edges wherever the watch is
+        setFrame(NSRect(x: ((middle.x - w / 2) * k).rounded() / k, y: ((middle.y - h / 2) * k).rounded() / k, width: w, height: h), display: false)
+        view.metal.contentsScale = k; view.metal.drawableSize = CGSize(width: w * k, height: h * k)
+        let wide = min(2400, max(500, Int(3.5 * unit * k)))
+        if body?.width != wide { body = renderer.bakeBody(width: wide) }
+        guard let body, let d = view.metal.nextDrawable() else { return }
+        renderer.drawBody(body, to: d.texture, present: d, rect: SIMD4(Float((frame.midX - middle.x) / unit), Float((middle.y - frame.midY) / unit), Float(w / 2 / unit), Float(h / 2 / unit)))
+    }
+    override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { r }
+}
+
+/// The whole screen, for as long as the show lasts.
+final class StageWindow: NSPanel {
+    let blur = NSVisualEffectView(), view = ClockView(frame: .zero), body: MTLTexture, fine: MTLTexture
+    var skip: () -> Void = {}
+    private var others: [NSWindow] = []
+    init(screen: NSScreen, renderer: Renderer) {
+        body = renderer.bakeBody(); fine = renderer.bakeCloseUp()
+        super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false; backgroundColor = .clear; hasShadow = false; isReleasedWhenClosed = false; level = .screenSaver; hidesOnDeactivate = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]; appearance = NSAppearance(named: .darkAqua)
+        let all = NSRect(origin: .zero, size: screen.frame.size), box = NSView(frame: all); box.wantsLayer = true
+        blur.frame = all; blur.material = .fullScreenUI; blur.blendingMode = .behindWindow; blur.state = .active; blur.alphaValue = 0
+        view.frame = all; view.metal.device = renderer.device; view.metal.pixelFormat = .bgra8Unorm; view.metal.isOpaque = false; view.metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        view.metal.contentsScale = screen.backingScaleFactor; view.metal.drawableSize = CGSize(width: all.width * screen.backingScaleFactor, height: all.height * screen.backingScaleFactor)
+        box.addSubview(blur); box.addSubview(view); contentView = box; setFrame(screen.frame, display: false)
+        for s in NSScreen.screens where s != screen {
+            let w = NSWindow(contentRect: s.frame, styleMask: .borderless, backing: .buffered, defer: false); w.setFrame(s.frame, display: false)
+            w.backgroundColor = .black; w.alphaValue = 0; w.level = level; w.collectionBehavior = collectionBehavior; w.isReleasedWhenClosed = false; w.ignoresMouseEvents = true; others.append(w)
+        }
+    }
+    func open() { others.forEach { $0.orderFrontRegardless() }; orderFrontRegardless(); makeKey(); NSCursor.setHiddenUntilMouseMoves(true) }
+    func shade(_ s: Scene) { blur.alphaValue = s.blur; others.forEach { $0.alphaValue = s.dim } }
+    func shut() { others.forEach { $0.orderOut(nil) }; orderOut(nil) }
+    override var canBecomeKey: Bool { true }
+    override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { r }
+    override func sendEvent(_ e: NSEvent) {
+        if e.type == .leftMouseDown || e.type == .rightMouseDown || (e.type == .keyDown && e.keyCode == 53) { skip() } else if e.type != .keyDown { super.sendEvent(e) }
+    }
+}
 
 final class Backdrop: NSView {
     static let corner: CGFloat = 28          // measured from the weather widget on macOS 26
@@ -42,9 +99,9 @@ final class Backdrop: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     private func build() {
-        plate?.removeFromSuperview(); plate = nil; shade.isHidden = tile == .none
+        plate?.removeFromSuperview(); plate = nil; shade.isHidden = tile.bare
         switch tile {
-        case .none: break
+        case .strap, .none: break
         case .glass:
             if #available(macOS 26.0, *) { let g = NSGlassEffectView(); g.cornerRadius = Self.corner; plate = g } else {
                 let v = NSVisualEffectView(); v.material = .hudWindow; v.blendingMode = .behindWindow; v.state = .active
@@ -62,7 +119,7 @@ final class Backdrop: NSView {
     func arrange() {
         plate?.frame = bounds; shade.frame = bounds
         // whole pixels on every side, or the watch would be drawn slightly soft
-        let k = window?.backingScaleFactor ?? 2, inset = tile == .none ? 0 : (bounds.width * (1 - Ground.watch * DesktopClock.margin) / 2 * k).rounded() / k
+        let k = window?.backingScaleFactor ?? 2, inset = tile.bare ? 0 : (bounds.width * (1 - Ground.watch * DesktopClock.margin) / 2 * k).rounded() / k
         clock.frame = bounds.insetBy(dx: inset, dy: inset); clock.fit(); let side = clock.frame.width
         let r = side / DesktopClock.margin
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -73,19 +130,21 @@ final class Backdrop: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? {
         let p = convert(point, from: superview); if let c = clock.hitTest(p) { return c }
-        return tile != .none && CGPath(roundedRect: bounds, cornerWidth: min(Self.corner, bounds.width / 2), cornerHeight: min(Self.corner, bounds.width / 2), transform: nil).contains(p) ? self : nil
+        return !tile.bare && CGPath(roundedRect: bounds, cornerWidth: min(Self.corner, bounds.width / 2), cornerHeight: min(Self.corner, bounds.width / 2), transform: nil).contains(p) ? self : nil
     }
+    func shadow(_ hidden: Bool) { drop.isHidden = hidden }
     /// The layers as drawn, without the glass, which only the screen can show.
     func picture(face: CGImage, scale: CGFloat) -> CGImage {
         let w = Int(bounds.width * scale), c = CGContext(data: nil, width: w, height: w, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        c.scaleBy(x: scale, y: scale); if tile != .glass { plate?.layer?.render(in: c) }; if tile != .none { shade.layer!.render(in: c) }; c.draw(face, in: clock.frame); return c.makeImage()!
+        c.scaleBy(x: scale, y: scale); if tile != .glass { plate?.layer?.render(in: c) }; if !tile.bare { shade.layer!.render(in: c) }; c.draw(face, in: clock.frame); return c.makeImage()!
     }
 }
 
 final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private let renderer: Renderer
     private var window: NSWindow!, view: ClockView!, backdrop: Backdrop!, guide: GuideWindow?
-    private var show: (demo: Quantieme, start: CFTimeInterval)?
+    private(set) var show: (film: Show, start: CFTimeInterval)?
+    private var stage: StageWindow?, strap: StrapWindow?
     private let clock = DispatchSource.makeTimerSource(queue: .main)
     private let bakery = DispatchQueue(label: "bake", qos: .userInitiated)
     private var baked = "", baking = false
@@ -108,8 +167,8 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        let tile = prefs.string(forKey: "tile").flatMap(Tile.init) ?? .midnight, before = prefs.object(forKey: "size") as? CGFloat ?? 460
-        let side = (prefs.string(forKey: "tile") == nil ? before / Self.margin * scale(tile) : before).rounded()
+        let tile = prefs.string(forKey: "tile").flatMap(Tile.init) ?? .strap, before = prefs.object(forKey: "size") as? CGFloat ?? 460
+        let side = before.rounded()
         let screen = NSScreen.main!.visibleFrame
         var origin = CGPoint(x: screen.maxX - side - 24, y: screen.maxY - side - 24)
         if let s = prefs.string(forKey: "origin") { origin = NSPointFromString(s); origin.x += ((before - side) / 2).rounded(); origin.y += ((before - side) / 2).rounded() }
@@ -127,6 +186,8 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         window.contentView = backdrop; backdrop.arrange()
         prefs.set(side, forKey: "size"); prefs.set(tile.rawValue, forKey: "tile"); prefs.set(NSStringFromPoint(window.frame.origin), forKey: "origin")
         window.orderFrontRegardless()      // a background app's plain orderFront is ignored
+        dress()
+        NotificationCenter.default.addObserver(self, selector: #selector(dress), name: NSApplication.didChangeScreenParametersNotification, object: nil)
 
         for name in [NSNotification.Name.NSSystemClockDidChange, .NSCalendarDayChanged, .NSSystemTimeZoneDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(tick), name: name, object: nil)
@@ -138,12 +199,37 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         if args.contains("--play") { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.playJump() } }
     }
 
-    /// Pressing again while it runs stops it, and the hand returns to today.
+    /// Fits the strap to the watch, or takes it off.
+    @objc private func dress() {
+        guard backdrop.tile == .strap, let screen = window.screen ?? NSScreen.main else { if let s = strap { window.removeChildWindow(s); s.orderOut(nil); strap = nil }; return }
+        let s = strap ?? StrapWindow(renderer: renderer), f = window.frame
+        s.fit(middle: CGPoint(x: f.midX, y: f.midY), unit: diameter / 2.804, screen: screen)
+        if strap == nil { s.level = window.level; s.collectionBehavior = window.collectionBehavior; window.addChildWindow(s, ordered: .below); strap = s }
+    }
+
+    /// The watch leaves the desktop for the middle of a darkened screen. Click, Escape or choosing it again cuts it short.
     @objc private func playJump() {
         jump = nil
-        if show != nil { show = nil; tick(); return }
-        show = (Quantieme(from: shownDate, today: Movement(now).date), CACurrentMediaTime()); smooth(true); tick()
+        if show != nil { skip(); return }
+        guard renderer.base != nil, let screen = window.screen else { return }
+        let f = window.frame, s = screen.frame, d = view.frame.width / Self.margin
+        var film = Show(demo: Quantieme(from: shownDate, today: Movement(now).date), x: f.midX - s.minX, y: s.maxY - f.midY, unit: d / 2.804, width: s.width, height: s.height, strap: backdrop.tile == .strap)
+        film.calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let w = StageWindow(screen: screen, renderer: renderer); w.skip = { [weak self] in self?.skip() }; if quiet { w.level = NSWindow.Level(rawValue: window.level.rawValue + 1) }; stage = w
+        show = (film, CACurrentMediaTime()); quiet ? w.orderFrontRegardless() : w.open(); smooth(true); tick()
     }
+    /// For tests: the show stays down on the desktop, behind the owner's windows, and leaves the keyboard alone.
+    private let quiet = args.contains("--quiet") || args.contains("--menu-test")
+    private func skip() { if let s = show, s.film.cut == nil { show!.film.cut = CACurrentMediaTime() - s.start } }
+    /// The desktop's own watch is out of sight while the show has it.
+    private func lend(_ away: Bool) { if backdrop.tile.bare { window.alphaValue = away ? 0 : 1; strap?.alphaValue = away ? 0 : 1 } else { view.isHidden = away; backdrop.shadow(away) } }
+    private func drawStage(_ m: Movement, _ s: Scene) {
+        guard let stage else { return }
+        stage.shade(s)
+        guard let d = stage.view.metal.nextDrawable() else { return }
+        renderer.drawStage(m, s, sweep: min(30, max(0, s.hand - (lastHand ?? s.hand))), body: stage.body, fine: stage.fine, scale: Double(stage.view.metal.contentsScale), to: d.texture, present: d); lastHand = s.hand
+    }
+    private var lastHand: Double?, pace: [CFTimeInterval] = []
     @objc private func openGuide() {
         MainActor.assumeIsolated {
             if guide == nil { guide = GuideWindow(renderer: renderer, bakery: bakery) }
@@ -157,10 +243,10 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         clock.schedule(deadline: .now() + wait + 0.001, repeating: 1 / hz, leeway: .milliseconds(3))
     }
     /// While the date hand travels, draw on every refresh of the screen, up to 120 a second.
-    private var link: CADisplayLink?, lastTick = 0.0, lastDrawn: Double?
+    private var link: CADisplayLink?, lastTick = 0.0, lastDrawn: Double?, lent = false, drawAnyway = false
     private func smooth(_ on: Bool) {
         if !on { link?.invalidate(); link = nil } else if link == nil {
-            let l = view.displayLink(target: self, selector: #selector(tick))
+            let l = (stage?.view ?? view).displayLink(target: self, selector: #selector(tick))
             l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120); l.add(to: .main, forMode: .common); link = l
         }
     }
@@ -170,8 +256,17 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         bakeIfNeeded(m)
         let gap = (m.date - shownDate).truncatingRemainder(dividingBy: 360)
         if let s = show {
-            if let a = s.demo.angle(at: time - s.start) { shownDate = a.truncatingRemainder(dividingBy: 360) }
-            else { show = nil; shownDate = m.date; smooth(false) }
+            if let a = s.film.scene(at: time - s.start) {
+                shownDate = a.hand.truncatingRemainder(dividingBy: 360); drawStage(m, a)
+                if lastHand != nil, time - s.start > 0.05, !lent { lent = true; lend(true) }
+                if stats { pace.append(time) }; return
+            }
+            if stats, pace.count > 2 {
+                let g = zip(pace, pace.dropFirst()).map { $1 - $0 }.sorted()
+                print(String(format: "show: %d frames in %.2f s, %.0f a second, %d gaps over 12 ms, longest %.1f ms; the watch comes home to %.1f, %@", pace.count, pace.last! - pace.first!, Double(pace.count - 1) / (pace.last! - pace.first!), g.filter { $0 > 0.012 }.count, g.last! * 1000, m.date, NSStringFromRect(window.frame))); pace = []; fflush(stdout)
+            }
+            show = nil; shownDate = m.date; lastDrawn = nil; lastHand = nil; smooth(false); lent = false; lend(false); drawAnyway = true
+            let w = stage; stage = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { w?.shut(); self.drawAnyway = false }        // once the desktop's watch is back on screen
         } else if jump == nil, min(abs(gap), 360 - abs(gap)) < 0.3 {
             shownDate = m.date                      // the nightly change is slow: simply follow it
         } else if jump == nil, renderer.base != nil {
@@ -184,8 +279,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             shownDate = j.from + (j.to - j.from) * (leap ? Quantieme.snap(t) : 1 - pow(1 - t, 3))
             if t >= 1 { shownDate = m.date; jump = nil; smooth(false) }
         }
-        if stats, show != nil { print(String(format: "demo %.2fs hand %.1f", time - show!.start, shownDate)); fflush(stdout) }
-        guard window.occlusionState.contains(.visible), renderer.base != nil, let d = view.metal.nextDrawable() else { return }
+        guard window.occlusionState.contains(.visible) || drawAnyway, renderer.base != nil, let d = view.metal.nextDrawable() else { return }
         var moved = (shownDate - (lastDrawn ?? shownDate)).truncatingRemainder(dividingBy: 360); if moved < 0 { moved += 360 }
         renderer.draw(m, date: shownDate, sweep: link != nil && moved < 30 ? moved : 0, to: d.texture, present: d); lastDrawn = shownDate
         if stats { log(m) }
@@ -234,7 +328,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             let i = NSMenuItem(title: name, action: #selector(preset(_:)), keyEquivalent: ""); i.target = self; i.tag = Int(s); m.addItem(i)
         }
         m.addItem(.separator())
-        let b = NSMenuItem(title: "Background", action: nil, keyEquivalent: ""); b.submenu = NSMenu(); m.addItem(b)
+        let b = NSMenuItem(title: "Style", action: nil, keyEquivalent: ""); b.submenu = NSMenu(); m.addItem(b)
         for t in Tile.allCases { let i = NSMenuItem(title: t.rawValue, action: #selector(lay(_:)), keyEquivalent: ""); i.target = self; b.submenu!.addItem(i) }
         let l = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: ""); l.target = self; m.addItem(l)
         let q = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); q.target = NSApp; m.addItem(q)
@@ -258,7 +352,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         for v in [title, sizeLabel!, slider!] as [NSView] { box.addSubview(v) }
         let i = NSMenuItem(); i.view = box; return i
     }
-    private func scale(_ t: Tile) -> CGFloat { t == .none ? Self.margin : 1 }
+    private func scale(_ t: Tile) -> CGFloat { t.bare ? Self.margin : 1 }
     private var diameter: CGFloat { window.frame.width / scale(backdrop.tile) }
     /// As big as the screen allows between the menu bar and the Dock.
     private var largest: CGFloat {
@@ -274,7 +368,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         let side = (min(d, largest) * scale(backdrop.tile)).rounded(), f = window.frame, v = (window.screen ?? NSScreen.main!).visibleFrame
         let x = min(max(f.midX - side / 2, v.minX), v.maxX - side), y = min(max(f.midY - side / 2, v.minY), v.maxY - side)
         window.setFrame(NSRect(x: x.rounded(), y: y.rounded(), width: side, height: side), display: false)
-        backdrop.arrange(); prefs.set(side, forKey: "size"); prefs.set(backdrop.tile.rawValue, forKey: "tile"); windowDidMove(Notification(name: NSWindow.didMoveNotification)); showSize(); tick()
+        backdrop.arrange(); dress(); prefs.set(side, forKey: "size"); prefs.set(backdrop.tile.rawValue, forKey: "tile"); windowDidMove(Notification(name: NSWindow.didMoveNotification)); showSize(); tick()
     }
 
     /// Works the real menu controls and reports what the window did. Restores the owner's settings.
@@ -292,20 +386,34 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             menu.performActionForItem(at: menu.index(of: i)); menuNeedsUpdate(menu)
             check(abs(diameter - CGFloat(i.tag)) <= 1 && i.state == .on && abs(slider.doubleValue - Double(i.tag)) <= 1, "\(i.title): \(i.tag) pt, ticked, slider follows")
         }
-        let choices = menu.items.first { $0.title == "Background" }!.submenu!
+        let choices = menu.items.first { $0.title == "Style" }!.submenu!
         for (n, t) in Tile.allCases.enumerated() {
             resize(to: 342); let was = window.frame; choices.performActionForItem(at: n); menuNeedsUpdate(menu); let f = window.frame, edge = CGPoint(x: f.width - 9, y: 9)
             let corner = CGPoint(x: f.width * 0.1, y: f.width * 0.1), hit = backdrop.hitTest(corner), watch = view.frame.width / Self.margin
             check(abs(diameter - 342) <= 1 && abs(f.midX - was.midX) <= 1 && abs(f.midY - was.midY) <= 1 && choices.items.filter { $0.state == .on }.map(\.title) == [t.rawValue]
-                  && (t == .none ? hit == nil && abs(watch - 342) < 1 : hit === backdrop && hit!.menu === menu && abs(watch - 310) < 1) && backdrop.hitTest(CGPoint(x: 2, y: 2)) == nil && (edge.x > 0),
-                  "\(t.rawValue): 342 pt wide, watch \(Int(watch.rounded())) pt, same centre, ticked, draggable from \(t == .none ? "the watch only" : "the whole tile")")
+                  && (t.bare ? hit == nil && abs(watch - 342) < 1 : hit === backdrop && hit!.menu === menu && abs(watch - 310) < 1) && backdrop.hitTest(CGPoint(x: 2, y: 2)) == nil && (edge.x > 0),
+                  "\(t.rawValue): 342 pt wide, watch \(Int(watch.rounded())) pt, same centre, ticked, draggable from \(t.bare ? "the watch only" : "the whole tile")")
             clock.suspend(); if renderer.base == nil || n == 0 { renderer.use(renderer.bake(Movement(now), samples: 128)) }
             writePNG(backdrop.picture(face: renderer.snapshot(Movement(now), size: Int(view.frame.width * 3)), scale: 3), picture.replacingOccurrences(of: ".png", with: "-\(t.rawValue).png")); clock.resume()
         }
         check(view.subviews.isEmpty && view.trackingAreas.isEmpty && view.toolTip == nil, "nothing appears on hover")
         check(menu.items.prefix(2).map(\.title) == ["Quantième à date sautante", "Set the Moon on My Watch…"], "right-click offers the demonstration and the moon guide")
-        menu.performActionForItem(at: 0); check(show != nil, "the first starts the demonstration")
-        menu.performActionForItem(at: 0); check(show == nil, "choosing it again stops it")
+        let full = window.screen!.frame, choose = choices.items.firstIndex { $0.title == Tile.strap.rawValue }!; choices.performActionForItem(at: choose)
+        func holds() -> Bool {
+            guard let s = strap else { return false }
+            let order = NSApp.orderedWindows
+            return abs(s.frame.midX - window.frame.midX) <= 0.5 && s.frame.minY <= full.minY && s.frame.maxY >= full.maxY && s.ignoresMouseEvents && s.level == window.level
+                && (order.firstIndex { $0 === window } ?? 9) < (order.firstIndex { $0 === s } ?? -1)
+        }
+        var held = holds()
+        for p in [CGPoint(x: full.minX, y: full.minY), CGPoint(x: full.maxX - 356, y: full.maxY - 356), CGPoint(x: 600, y: 300)] { window.setFrameOrigin(p); held = held && holds() }
+        check(held, "the strap stays centred under the watch and reaches both edges of the screen, in the corners too"); resize(to: 600); check(holds(), "and when the size changes")
+        choices.performActionForItem(at: choices.items.firstIndex { $0.title == Tile.none.rawValue }!); check(strap == nil && window.childWindows?.isEmpty != false, "Watch Only takes the strap off")
+        resize(to: 342); let still = window.frame, wanted = CGPoint(x: still.midX - full.minX, y: full.maxY - still.midY)
+        menu.performActionForItem(at: 0); let a = show?.film.scene(at: 0)
+        check(show != nil && stage?.frame == full && a.map { abs($0.x - wanted.x) < 0.01 && abs($0.y - wanted.y) < 0.01 && abs($0.unit * 2.804 - 342) < 1 } == true, "the first starts the show, from exactly where the watch is")
+        menu.performActionForItem(at: 0); check(show?.film.cut != nil, "choosing it again cuts it short"); check(stage!.canBecomeKey, "Escape can reach it")
+        stage?.shut(); stage = nil; show = nil; smooth(false); check(window.frame == still, "the watch's window has not moved")
         check(menu.items[1].action == #selector(openGuide) && menu.items[1].target === self, "the second opens the moon guide")
 
         let box = slider.superview!, rep = box.bitmapImageRepForCachingDisplay(in: box.bounds)!
@@ -319,7 +427,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         catch { NSAlert(error: error).runModal() }
     }
     func windowDidMove(_ n: Notification) { prefs.set(NSStringFromPoint(window.frame.origin), forKey: "origin") }
-    func windowDidChangeBackingProperties(_ n: Notification) { backdrop.arrange(); tick() }
+    func windowDidChangeBackingProperties(_ n: Notification) { backdrop.arrange(); dress(); tick() }
     func windowDidChangeOcclusionState(_ n: Notification) { tick() }
 }
 
