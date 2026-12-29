@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inline dial-3d.html + ./vendor into the single standalone watch-3d.html.
+"""Inline dial-3d.html + ./vendor into the single standalone dial-3d-standalone.html.
 
 three.js ships as an ES module with one `export { ... }` block of plain
 identifiers, which is also valid object-literal shorthand -- so it becomes
@@ -8,11 +8,11 @@ wrapped in their own IIFE: they reference three's top-level declarations
 through the closure, while their private helpers (several of which collide
 with three's internals, e.g. `_ray`) stay out of the shared scope.
 
-    python3 scripts/bundle.py
+    python3 bundle.py
 """
 import io, re, sys, pathlib
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+ROOT = pathlib.Path(__file__).resolve().parent
 rd = lambda p: io.open(ROOT / p, encoding="utf-8").read()
 
 ADDONS = ["vendor/OrbitControls.js", "vendor/FontLoader.js", "vendor/TextGeometry.js"]
@@ -38,7 +38,7 @@ def scoped(path):
 
 def main():
     if not (ROOT / "vendor" / "three.module.js").exists():
-        sys.exit("vendor/ is missing -- run scripts/fetch-vendor.sh first")
+        sys.exit("vendor/ is missing -- run fetch-vendor.sh first")
 
     three = re.sub(r"^export \{", "const THREE = {", rd("vendor/three.module.js"),
                    count=1, flags=re.M)
@@ -61,8 +61,8 @@ def main():
     out = out.replace("await new FontLoader().loadAsync('./vendor/helvetiker.json')",
                       "new FontLoader().parse(__FONT__)")
 
-    io.open(ROOT / "watch-3d.html", "w", encoding="utf-8").write(out)
-    print(f"  watch-3d.html  {len(out):,} bytes")
+    io.open(ROOT / "dial-3d-standalone.html", "w", encoding="utf-8").write(out)
+    print(f"  dial-3d-standalone.html  {len(out):,} bytes")
 
 
 if __name__ == "__main__":

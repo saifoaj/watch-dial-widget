@@ -55,7 +55,7 @@ const SPEC = {
   apertures:[{x:-.15,y:-.235},{x:.15,y:-.235}],
   moonphase:{cy:.345, r:.235, window:.165, sky:'#1b2c72'},
   logo:{y:-.45},
-  text:[{content:'JAEGER-LECOULTRE',y:-.355,size:.048,track:1.05},
+  text:[{content:'SIGNATURE',y:-.355,size:.048,track:1.05},
         {content:'AUTOMATIQUE',y:.50,size:.034,track:.9},
         {content:'SWISS · MADE',y:.665,size:.030,track:1.8},
         {content:'QUANTIEME à DATE SAUTANTE',curved:true,radius:.972,size:.036}],
@@ -146,7 +146,7 @@ function printedTexture(){
   SPEC.text.filter(t=>!t.curved).forEach(t=>line(t.content, D*t.y, D*t.size, t.track));
   g.strokeStyle='rgba(87,84,75,.85)'; g.lineWidth=.45;
   g.beginPath(); g.arc(0, D*SPEC.logo.y, 5, 0, 7); g.stroke();
-  g.font=`500 5.6px Georgia, serif`; g.fillText('JL', 0, D*SPEC.logo.y+.2);
+  g.font=`500 5.6px Georgia, serif`; 
 
   // curved flange text
   const ct = SPEC.text.find(t=>t.curved), cr = D*ct.radius, cs = D*ct.size;

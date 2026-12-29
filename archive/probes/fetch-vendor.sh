@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Pulls the three.js pieces dial-3d.html needs into ./vendor (gitignored).
-# watch-3d.html does NOT need this — it already has them bundled in.
+# The standalone file that bundle.py writes does not need this folder at runtime.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")"
 V=0.170.0
 B="https://cdn.jsdelivr.net/npm/three@$V"
 mkdir -p vendor

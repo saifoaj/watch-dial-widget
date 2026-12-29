@@ -1,5 +1,5 @@
 <meta charset="utf-8">
-<title>JLC Spec Test</title>
+<title>Calendar Spec Test</title>
 <style>
   :root{--bg:#f4f3f0;--fg:#1a1a19;--muted:#6d6b66;--card:#fff;--line:#e0ddd6;--cb:#f7f6f3;--cf:#3a3833;--warn:#8a6d1f}
   @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141413;--fg:#eceae5;--muted:#918d85;--card:#1e1e1c;--line:#302f2c;--cb:#191918;--cf:#b7b3aa;--warn:#c9a94a}}
@@ -60,7 +60,7 @@ const SPEC={
   moonphase:{cy:.345,r:.235,window:.165,sky:'#1b2c72',moon:'#f7f5ee',stars:12},
   logo:{type:'monogram',y:-.45},
   text:[
-    {content:'JAEGER-LECOULTRE',y:-.355,size:.048,track:.012},
+    {content:'SIGNATURE',y:-.355,size:.048,track:.012},
     {content:'AUTOMATIQUE',y:.50,size:.034,track:.010},
     {content:'SWISS · MADE',y:.665,size:.030,track:.020},
     {content:'QUANTIEME à DATE SAUTANTE',curved:true,radius:.972,size:.036}
@@ -182,7 +182,7 @@ function build(){
   // ---- logo
   o+=`<g transform="translate(0,${f(rd(S.logo.y))})" opacity=".88">
     <circle r="5" fill="none" stroke="#57544b" stroke-width=".45"/>
-    <text x="0" y=".2" fill="#3a3833" font-size="5.6" font-weight="500" text-anchor="middle" dominant-baseline="central" font-family="Georgia,serif">JL</text></g>`;
+    <text x="0" y=".2" fill="#3a3833" font-size="5.6" font-weight="500" text-anchor="middle" dominant-baseline="central" font-family="Georgia,serif"></text></g>`;
 
   // ---- text
   S.text.forEach(t=>{

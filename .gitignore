@@ -1,7 +1,14 @@
-# fetched by scripts/fetch-vendor.sh, not source
+# fetched by archive/probes/fetch-vendor.sh, not source
 vendor/
 
 # editor / tooling state
 .claude/
 .vscode/
 .DS_Store
+
+# personal artwork and reference photo: never published
+personal/
+
+# build output
+build/
+archive/probes/dial-3d-standalone.html

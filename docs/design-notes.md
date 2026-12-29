@@ -1,6 +1,9 @@
 # Design notes
 
-Record of the brainstorm behind the probes in this repo. Dated 2026-11-28.
+Record of the brainstorm behind the probes in `archive/probes/`. Dated 2026-11-28.
+
+> **Superseded.** This describes a product idea that has been dropped. The project is now a
+> personal clock for one watch; see the README. Kept as a record.
 
 ---
 
@@ -86,7 +89,7 @@ A spec-driven vector/geometry render that gets those right is identified correct
 instantly, with no logo and no photographic texture.
 
 ### Rendering: geometry, not drawing
-`dial-3d.html` settles this. Applied markers on a real dial are *raised polished metal
+`dial-3d.html` points this way, though its own output was washed out. Applied markers on a real dial are *raised polished metal
 catching a light source* — drawing them in 2D means faking light with hand-tuned gradients,
 and that ceiling is structural. In 3D with PBR materials the metal behaves like metal
 because it is metal in the scene.
@@ -157,6 +160,5 @@ reference-keyed model exactly.
 - No second-model cross-check on the same photo; the disagreement delta is unmeasured.
 - No test on a wrist shot at an angle in poor light. Every probe used a clean press photo.
 - No HDRI environment or real dial typefaces in the 3D build.
-- The brand name and monogram were rendered onto the JLC probe, contradicting the
-  no-trademark posture. In a real build the brand should be a spec *field* the client
-  resolves locally for the owner's own watch, never something the server ships.
+- The first version of the calendar probes rendered a maker's name and monogram, contradicting
+  the no-trademark posture above. Both have been removed from the current files.
