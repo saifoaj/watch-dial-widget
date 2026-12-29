@@ -33,9 +33,8 @@ or endorsed by any watchmaker.
 - The watch leans a few degrees towards the pointer, so the reflections slide over the steel, the brushed
   dial flares and the hands shift against the dial. With Reduce Motion on it keeps still.
 - Right-click > Effects switches the sound, the light and the reflections off one by one.
-- At midnight after the 15th the hand makes the same leap. On other nights it creeps over in under
-  three hours, as the maker's manual says. The manual also gives the leap itself most of an hour;
-  the clock follows how the real watch looks instead.
+- The date hand always rests exactly on today's number, and steps to the next at midnight. After the 15th
+  it makes the same leap as in the film.
 
 Build with Apple's Command Line Tools (Xcode is not needed), then open the app it reports:
 

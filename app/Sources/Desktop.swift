@@ -324,9 +324,9 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             show = nil; shownDate = m.date; lastDrawn = nil; lastHand = nil; smooth(false); lent = false; lend(false); drawAnyway = true
             let w = stage; stage = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { w?.shut(); self.drawAnyway = false }        // once the desktop's watch is back on screen
         } else if jump == nil, min(abs(gap), 360 - abs(gap)) < 0.3 {
-            shownDate = m.date                      // the nightly change is slow: simply follow it
+            shownDate = m.date
         } else if jump == nil, renderer.base != nil {
-            // the leap from the 15th to the 16th, or catching up after sleep: always forwards
+            // midnight, the leap from the 15th to the 16th, or catching up after sleep: always forwards
             var to = m.date; while to < shownDate { to += 360 }
             jump = (shownDate, to, time); smooth(true)
         }

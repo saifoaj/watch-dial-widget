@@ -322,9 +322,9 @@ static Hand dateHand(float2 p, float deg) {
     float needle = max(abs(q.y) - .0032f, max(-q.x, q.x - 1.040f));
     float hub = R - .084f;
     float stem = max(abs(q.y) - .0075f, max(1.026f - q.x, q.x - 1.072f));
-    float half_ = 3.55; float2 e = float2(cos(half_*PI/180), sin(half_*PI/180)) * 1.0745;
-    // the red anchor: a shallow bow with rounded flukes
-    float bow = max(abs(R - (1.0665f + .0085f * pow(abs(a)/half_, 2.f))) - .0082f, (abs(a) - half_) * PI/180 * 1.07f);
+    float half_ = 3.55; float2 e = float2(cos(half_*PI/180), sin(half_*PI/180)) * 1.0665;
+    // the red anchor: a bar along the date ring, with rounded ends
+    float bow = max(abs(R - 1.0665f) - .0082f, (abs(a) - half_) * PI/180 * 1.07f);
     float fluke = length(float2(q.x, abs(q.y)) - e) - .0112f;
     float red = min(min(stem, bow), fluke);
     Hand k; k.h = 0; k.metal = true; k.rough = .14; k.base = hub < 0 ? .90 : .56; k.d = min(min(needle, hub), red);
@@ -441,7 +441,7 @@ static float4 withHands(float2 p, float px, float4 b, float3 sun, texture2d<floa
         #define OVER(K, Z, L) { Hand k = K; float a = saturate(.5 - k.d / px); if (a > 0) c = mix(c, handColour(k, p, Z, L, P, table, dither), a); }
         #define UP(Z) (p - lean * Z)
         OVER(smallSeconds(UP(Z_SEC), P.seconds), Z_SEC, 1)
-        if (P.dateSpan < .25) OVER(dateHand(UP(Z_DATE), P.date), Z_DATE, 2)
+        if (P.dateSpan < .25) OVER(dateHand(p, P.date), Z_DATE, 2)      // no parallax: it must sit on its number from any side
         else if (r < 1.10 && inSweep(p, px, P)) {               // too fast to freeze: spread the hand over the arc it crosses in this frame
             const int N = 40; float cover = 0, best = 0; float3 base = 0; Hand hand = dateHand(p, P.date);
             for (int i = 0; i < N; i++) {

@@ -18,21 +18,10 @@ struct Movement {
 
     /// The date track is not a full circle. Dates step 9 degrees, 1-15 down the right
     /// and 16-31 up the left, leaving the gap at 6 o'clock that the hand jumps across.
+    /// The hand always rests exactly on today's number and steps on at midnight. (The real one takes its time
+    /// over an ordinary night, but a hand between two numbers just looks misaligned on a clock.)
     static func dateAngle(_ d: Int) -> Double {
         d <= 15 ? 9 * Double(d) : 225 + 9 * Double(d - 16)
-    }
-
-    /// The hand creeps to the next day (the maker's manual: "less than 3 hours"), but leaps from the 15th
-    /// to the 16th, as it does on the real watch. The manual gives no start time; midnight is an assumption.
-    static func dateHand(_ t: Date, _ cal: Calendar) -> Double {
-        let today = cal.startOfDay(for: t), tomorrow = cal.date(byAdding: .day, value: 1, to: today)!
-        let night = t.timeIntervalSince(today) < 43200 ? today : tomorrow
-        let before = cal.component(.day, from: night.addingTimeInterval(-3600)), after = cal.component(.day, from: night.addingTimeInterval(3600))
-        if before == 15 { return dateAngle(t < night ? 15 : 16) }
-        let p = min(1, max(0, t.timeIntervalSince(night) / (150.0 * 60) + 0.5))
-        let a = dateAngle(before); var b = dateAngle(after); if b <= a { b += 360 }
-        let x = a + (b - a) * p
-        return x > 360 ? x - 360 : x
     }
 
     /// Fraction of the lunation, 0 = new, 0.5 = full. Mean lunation plus the largest
@@ -64,7 +53,7 @@ struct Movement {
         minute = m * 6
         hour = (Double(c.hour! % 12) + m / 60) * 30
         dayOfMonth = c.day!
-        date = Self.dateHand(t, calendar)
+        date = Self.dateAngle(c.day!)
         day = Self.days[c.weekday! - 1]
         month = Self.months[c.month! - 1]
         moon = -90 + 180 * Self.moonPhase(t)

@@ -31,8 +31,7 @@ check(mv(at(2028, 2, 29)).dayOfMonth == 29, "29 Feb 2028 exists")
 print("the nightly date change")
 func hand(_ d: Int, _ h: Int, _ mi: Int, _ s: Int = 0) -> Double { mv(at(2026, 1, d, h, mi, s)).date }
 check(hand(15, 23, 59, 59) == 135 && hand(16, 0, 0) == 225, "leaps from 15 to 16 at midnight, with nothing in between")
-let usual = (0..<240).filter { let a = mv(at(2026, 1, 19, 22, 0).addingTimeInterval(Double($0) * 60)).date; return a > 252 && a < 261 }.count
-check(usual > 120 && usual < 180, "an ordinary night takes under 3 hours (\(usual) min)")
+check((0..<(800 * 96)).allSatisfy { let m = mv(at(2026, 1, 1).addingTimeInterval(Double($0) * 900)); return m.date == Movement.dateAngle(m.dayOfMonth) }, "rests exactly on today's number, every quarter of an hour for 800 days")
 check(near(mv(at(2026, 3, 1, 9)).date, 9, 0) && near(mv(at(2026, 2, 28, 12)).date, 333, 0), "28 Feb to 1 Mar needs no correction")
 
 print("quantième demonstration")
@@ -110,7 +109,7 @@ for start in [at(2026, 12, 29, 21, 40, 7), at(2027, 1, 14, 9, 12), at(2027, 2, 2
         let shown = Movement(e[k], calendar: cal), real = Movement(t, calendar: cal); var d = abs(shown.date - real.date); d = min(d, 360 - d); worst = max(worst, d)
         if shown.day != real.day || shown.month != real.month || Schedule.moonStep(shown.moon) != Schedule.moonStep(real.moon) && Schedule.moonStep(shown.moon) + 1 != Schedule.moonStep(real.moon) { same = false }
     }
-    check(same && worst < (start == at(2027, 2, 28, 23, 58, 30) ? 3.7 : 1.0) && e.count < 32 && zip(e, e.dropFirst()).allSatisfy { $0 < $1 }, "\(e.count) pictures cover two days, date hand within \(String(format: "%.1f", worst)) degrees")
+    check(same && worst == 0 && e.count < 32 && zip(e, e.dropFirst()).allSatisfy { $0 < $1 }, "\(e.count) pictures cover two days, the date hand on its number throughout")
 }
 check(Schedule.moments(from: at(2027, 1, 15, 20), calendar: cal).contains(at(2027, 1, 16)), "a new picture exactly at midnight for the leap to the 16th")
 

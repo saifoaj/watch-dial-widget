@@ -126,8 +126,8 @@ struct Artwork {
         for d in 1...31 {
             let deg = CGFloat(Movement.dateAngle(d)), flip = deg > 90.5 && deg < 269.5
             let a = deg * .pi / 180
-            let p = Self.line(Self.glyphs("\(d)", font: Self.serif, size: 0.0950))
-            let t = CGAffineTransform(translationX: sin(a) * 1.107, y: -cos(a) * 1.107).rotated(by: flip ? a - .pi : a).translatedBy(x: 0, y: 0.032)
+            let p = Self.line(Self.glyphs("\(d)", font: Self.serif, size: 0.0950)), ink = p.boundingBoxOfPath      // centred by what is printed, not by the type's spacing
+            let t = CGAffineTransform(translationX: sin(a) * 1.107, y: -cos(a) * 1.107).rotated(by: flip ? a - .pi : a).translatedBy(x: -ink.midX, y: 0.032)
             c.setFillColor(d == 31 ? red : black); c.addPath(p.copy(using: [t])!); c.fillPath()
         }
         c.setFillColor(black)

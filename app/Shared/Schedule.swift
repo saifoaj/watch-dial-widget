@@ -1,7 +1,7 @@
 import Foundation
 
 /// When a phone widget has to be redrawn. The system turns the hands by itself, so only the calendar
-/// needs new pictures: at midnight, while the date hand creeps over, and as the moon moves a step.
+/// needs new pictures: at midnight and as the moon moves a step.
 /// Few of them, because every one is stored with all its images.
 enum Schedule {
     static let moonSteps = 60
