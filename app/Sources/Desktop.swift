@@ -27,7 +27,7 @@ final class ClockView: NSView {
 
 final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private let renderer: Renderer
-    private var window: NSWindow!, view: ClockView!, stage: Stage!, guide: GuideWindow?
+    private var window: NSWindow!, view: ClockView!, guide: GuideWindow?
     private var show: (demo: Quantieme, start: CFTimeInterval)?
     private let clock = DispatchSource.makeTimerSource(queue: .main)
     private let bakery = DispatchQueue(label: "bake", qos: .userInitiated)
@@ -65,14 +65,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         view = ClockView(frame: NSRect(x: 0, y: 0, width: side, height: side))
         view.metal.device = renderer.device; view.metal.pixelFormat = .bgra8Unorm
         view.metal.isOpaque = false; view.metal.framebufferOnly = true; view.metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-        stage = Stage(clock: view, buttons: [
-            GlassButton(icon: Self.leapIcon, label: "Quantième à date sautante") { [weak self] in self?.playJump() },
-            GlassButton(icon: NSImage(systemSymbolName: "moonphase.waning.gibbous", accessibilityDescription: nil)!.withSymbolConfiguration(.init(pointSize: 20, weight: .medium))!,
-                        label: "Set the moon on my watch") { [weak self] in self?.openGuide() },
-        ])
-        // no words on hover: a right-click on a button says what it does
-        for (b, items) in zip(stage.buttons, actions) { let m = NSMenu(); m.addItem(items); b.menu = m }
-        view.menu = menu(); window.contentView = stage; view.fit()
+        view.menu = menu(); window.contentView = view; view.fit()
         window.orderFrontRegardless()      // a background app's plain orderFront is ignored
 
         for name in [NSNotification.Name.NSSystemClockDidChange, .NSCalendarDayChanged, .NSSystemTimeZoneDidChange] {
@@ -163,7 +156,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     // MARK: menu and window
 
-    /// What the two buttons do, in the same order: fresh items for each menu that lists them.
+    /// The demonstration and the moon guide.
     private var actions: [NSMenuItem] {
         [("Quantième à date sautante", "Plays the leap from the 15th to the 16th", #selector(playJump)),
          ("Set the Moon on My Watch…", "Step by step, with the number of presses", #selector(openGuide))].map { title, note, action in
@@ -172,17 +165,6 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             return i
         }
     }
-    /// A dot leaping in an arc, as the date hand does.
-    static let leapIcon: NSImage = {
-        let im = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { _ in
-            let c = NSGraphicsContext.current!.cgContext; c.scaleBy(x: 64 / 60, y: 64 / 60); c.translateBy(x: -20, y: -26)
-            c.setStrokeColor(.black); c.setFillColor(.black); c.setLineWidth(6.5); c.setLineCap(.round); c.setLineJoin(.round)
-            c.fillEllipse(in: CGRect(x: 21, y: 30, width: 14, height: 14))
-            c.move(to: CGPoint(x: 31, y: 53)); c.addCurve(to: CGPoint(x: 70, y: 46), control1: CGPoint(x: 38, y: 83), control2: CGPoint(x: 67, y: 80)); c.strokePath()
-            c.move(to: CGPoint(x: 57.5, y: 53)); c.addLine(to: CGPoint(x: 70, y: 42)); c.addLine(to: CGPoint(x: 77, y: 57)); c.strokePath(); return true
-        }
-        im.isTemplate = true; return im
-    }()
     private func menu() -> NSMenu {
         let m = NSMenu(); m.delegate = self
         for i in actions { m.addItem(i) }
@@ -245,35 +227,11 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             menu.performActionForItem(at: menu.index(of: i)); menuNeedsUpdate(menu)
             check(abs(diameter - CGFloat(i.tag)) <= 1 && i.state == .on && abs(slider.doubleValue - Double(i.tag)) <= 1, "\(i.title): \(i.tag) pt, ticked, slider follows")
         }
-        for d in [120.0, 342, 600] {
-            resize(to: d); stage.layoutSubtreeIfNeeded(); let r = stage.bounds.width / 2 * 1.402 / 1.46
-            let clear = stage.buttons.allSatisfy { b in stage.bounds.contains(b.frame) && hypot(b.frame.midX - stage.bounds.midX, b.frame.midY - stage.bounds.midY) >= r + b.frame.width / 2 }
-            stage.reveal(false); let hidden = stage.buttons.allSatisfy { stage.hitTest(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) == nil }
-            stage.reveal(true); let there = stage.buttons.allSatisfy { stage.hitTest(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) === $0 }
-            check(clear && hidden && there, "at \(Int(d)) pt: buttons \(Int(stage.buttons[0].frame.width)) pt, clear of the watch, clickable only while shown")
-        }
-        func wait(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
-        let really = stage.uncovered; stage.uncovered = { true }
-        stage.pointer = { CGPoint(x: self.window.frame.maxX - 40, y: self.window.frame.minY + 40) }
-        stage.enter(); wait(1); check(stage.isShowing, "buttons stay while the pointer crosses the see-through corner")
-        stage.pointer = { CGPoint(x: self.window.frame.maxX + 300, y: self.window.frame.minY) }
-        stage.enter(); wait(1); check(!stage.isShowing, "buttons go once the pointer has left")
-        stage.pointer = { NSEvent.mouseLocation }; stage.uncovered = really
-        check(stage.buttons[0].accessibilityPerformPress() && show != nil, "the date button starts the demonstration")
-        check(stage.buttons[0].accessibilityPerformPress() && show == nil, "pressing it again stops it")
-        check(stage.subviews.count == 3 && stage.buttons.allSatisfy { $0.toolTip == nil }, "no words appear on hover")
-        for (b, title) in zip(stage.buttons, ["Quantième à date sautante", "Set the Moon on My Watch…"]) {
-            let i = b.menu?.items ?? []; check(i.count == 1 && i[0].title == title && i[0].target === self && b.menu(for: NSEvent()) === b.menu, "right-click on a button: \(title)")
-        }
-        check(menu.items.prefix(2).map(\.title) == stage.buttons.map { $0.menu!.items[0].title } && !menu.items.contains { $0.title.contains("True Speed") }, "the watch's own menu lists each once")
-        // the overlay as drawn, laid over the dial
-        resize(to: 342); stage.reveal(true); RunLoop.main.run(until: Date().addingTimeInterval(0.6)); clock.suspend()
-        renderer.use(renderer.bake(Movement(now), samples: 64)); let side = Int(stage.bounds.width * 2), face = renderer.snapshot(Movement(now), size: side)
-        let over = stage.buttons
-        let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        c.setFillColor(CGColor(srgbRed: 0.45, green: 0.38, blue: 0.33, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: side, height: side)); c.draw(face, in: CGRect(x: 0, y: 0, width: side, height: side)); c.scaleBy(x: 2, y: 2)
-        for o in over { c.saveGState(); c.translateBy(x: o.frame.minX, y: o.frame.minY); o.layer!.render(in: c); c.restoreGState() }
-        writePNG(c.makeImage()!, picture.replacingOccurrences(of: ".png", with: "-buttons.png")); clock.resume()
+        check(view.subviews.isEmpty && view.trackingAreas.isEmpty && view.toolTip == nil, "nothing appears on hover")
+        check(menu.items.prefix(2).map(\.title) == ["Quantième à date sautante", "Set the Moon on My Watch…"], "right-click offers the demonstration and the moon guide")
+        menu.performActionForItem(at: 0); check(show != nil, "the first starts the demonstration")
+        menu.performActionForItem(at: 0); check(show == nil, "choosing it again stops it")
+        check(menu.items[1].action == #selector(openGuide) && menu.items[1].target === self, "the second opens the moon guide")
 
         let box = slider.superview!, rep = box.bitmapImageRepForCachingDisplay(in: box.bounds)!
         box.cacheDisplay(in: box.bounds, to: rep); try? rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: picture))
@@ -288,80 +246,6 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     func windowDidMove(_ n: Notification) { prefs.set(NSStringFromPoint(window.frame.origin), forKey: "origin") }
     func windowDidChangeBackingProperties(_ n: Notification) { view.fit(); tick() }
     func windowDidChangeOcclusionState(_ n: Notification) { tick() }
-}
-
-/// A small round button that is only there while the pointer is over the watch.
-final class GlassButton: NSView {
-    let label: String; private let action: () -> Void, icon = NSImageView()
-    private var over = false { didSet { paint() } }
-    init(icon image: NSImage, label: String, action: @escaping () -> Void) {
-        self.label = label; self.action = action; super.init(frame: .zero)
-        wantsLayer = true; layer!.borderWidth = 1; icon.contentTintColor = .white; icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.image = image; addSubview(icon)
-        setAccessibilityElement(true); setAccessibilityRole(.button); setAccessibilityLabel(label); paint()
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    private func paint() {
-        layer!.backgroundColor = CGColor(srgbRed: 0.07, green: 0.09, blue: 0.15, alpha: over ? 0.92 : 0.68); layer!.borderColor = CGColor(gray: 1, alpha: over ? 0.55 : 0.28)
-    }
-    override func layout() { super.layout(); layer!.cornerRadius = bounds.width / 2; icon.frame = bounds.insetBy(dx: bounds.width * 0.24, dy: bounds.width * 0.24) }
-    override func updateTrackingAreas() {
-        trackingAreas.forEach(removeTrackingArea); addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)); super.updateTrackingAreas()
-    }
-    override func mouseEntered(with e: NSEvent) { over = true }
-    override func mouseExited(with e: NSEvent) { over = false }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with e: NSEvent) {}
-    override func mouseUp(with e: NSEvent) { if bounds.contains(convert(e.locationInWindow, from: nil)) { action() } }
-    override func accessibilityPerformPress() -> Bool { action(); return true }
-}
-
-/// The watch, with its two buttons tucked into the empty corners below it.
-final class Stage: NSView {
-    let clock: ClockView, buttons: [GlassButton]
-    private(set) var isShowing = false
-    init(clock: ClockView, buttons: [GlassButton]) {
-        self.clock = clock; self.buttons = buttons; super.init(frame: clock.frame); wantsLayer = true
-        clock.autoresizingMask = [.width, .height]; addSubview(clock)
-        for b in buttons { b.alphaValue = 0; addSubview(b) }
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    override func layout() {
-        super.layout()
-        // the largest circle that fits between the watch and the corner, up to a comfortable 34 pt
-        let half = bounds.width / 2, r = half * 1.402 / 1.46, d = min(34, 2 * (0.4727 * r - 5.8) / 2.414)
-        buttons[0].frame = NSRect(x: 2, y: 2, width: d, height: d); buttons[1].frame = NSRect(x: bounds.width - d - 2, y: 2, width: d, height: d)
-    }
-    func reveal(_ on: Bool) {
-        isShowing = on
-        NSAnimationContext.runAnimationGroup { c in c.duration = on ? 0.18 : 0.35; buttons.forEach { $0.animator().alphaValue = on ? 1 : 0 } }
-    }
-    override func updateTrackingAreas() {
-        trackingAreas.forEach(removeTrackingArea); addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)); super.updateTrackingAreas()
-    }
-    override func mouseEntered(with e: NSEvent) { enter() }
-    override func mouseExited(with e: NSEvent) {}
-
-    /// The gap between the watch and a button is see-through, and the system may report an exit there.
-    /// So the pointer's position decides, not the exit event.
-    var pointer: () -> CGPoint = { NSEvent.mouseLocation }
-    lazy var uncovered: () -> Bool = { [weak self] in self?.window?.occlusionState.contains(.visible) ?? false }
-    private var watcher: Timer?
-    func enter() {
-        reveal(true); watcher?.invalidate(); var away = 0
-        let t = Timer(timeInterval: 0.2, repeats: true) { [weak self] t in
-            guard let self, let w = self.window else { t.invalidate(); return }
-            away = w.frame.contains(self.pointer()) && self.uncovered() ? 0 : away + 1
-            if away >= 2 { t.invalidate(); self.reveal(false) }
-        }
-        watcher = t; RunLoop.main.add(t, forMode: .common)
-    }
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let p = convert(point, from: superview)
-        if isShowing, let b = buttons.first(where: { $0.frame.contains(p) }) { return b }
-        return clock.hitTest(p)
-    }
 }
 
 func runDesktopClock(resources: URL, signature: Signature?, offset: TimeInterval, stats: Bool) {

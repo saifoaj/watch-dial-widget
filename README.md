@@ -14,10 +14,10 @@ or endorsed by any watchmaker.
   the 16th. Day, month and moon phase follow the calendar.
 - It sits on the desktop, above the wallpaper and below your windows. Drag it anywhere;
   right-click for size, Open at Login and Quit.
-- Point at the watch and two buttons appear below it. One plays the *quantième à date sautante*:
-  up to 31, quickly through 1 to 10, slower and slower to 15, then the leap to 16 in a tenth of a
-  second, and back to today. The other shows, step by step, how to bring the moon phase of the real
-  watch back into step, with the exact number of presses. Right-click a button to read what it does.
+- Right-click also plays the *quantième à date sautante*: up to 31, quickly through 1 to 10, slower
+  and slower to 15, then the leap to 16 in a tenth of a second, and back to today. And it opens a
+  guide that shows, step by step, how to bring the moon phase of the real watch back into step, with
+  the exact number of presses.
 - At midnight after the 15th the hand makes the same leap. On other nights it creeps over in under
   three hours, as the maker's manual says. The manual also gives the leap itself most of an hour;
   the clock follows how the real watch looks instead.
