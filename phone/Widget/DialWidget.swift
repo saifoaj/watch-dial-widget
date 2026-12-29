@@ -17,11 +17,7 @@ struct Provider: TimelineProvider {
     func placeholder(in context: Context) -> Entry { Entry(date: .now) }
     func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) { completion(Entry(date: .now)) }
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
-        #if canImport(ClockHandKit)
-        let times = Schedule.moments(from: .now)
-        #else
-        let times = Schedule.everyMinute(from: .now)
-        #endif
+        let times = SystemClock.turnsHands ? Schedule.moments(from: .now) : Schedule.everyMinute(from: .now, count: 60)
         completion(Timeline(entries: times.map(Entry.init), policy: .atEnd))
     }
 }

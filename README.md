@@ -42,6 +42,7 @@ app/test.sh
 Both assemble the dial from exported pictures (`app/Shared/Face.swift`). The hands turn by themselves
 through [ClockHandKit](https://github.com/giljihun/ClockHandKit), which relies on a private part of
 Apple's WidgetKit: fine for a personal build, not for the App Store, and an iOS update may break it.
+If that happens the widget notices, and draws the right time once a minute instead.
 
 It needs Xcode, an Apple Account added in Xcode, and `phone/Config/Local.xcconfig` with your
 `DEVELOPMENT_TEAM` and a `DIAL_BUNDLE_ID` of your own. Then, with the iPhone connected:

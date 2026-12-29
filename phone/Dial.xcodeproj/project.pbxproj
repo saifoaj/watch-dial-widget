@@ -217,8 +217,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/giljihun/ClockHandKit.git";
 			requirement = {
-				kind = exactVersion;
-				version = 0.1.2;
+				kind = revision;
+				revision = 959188c4384d4040066bf49486faa4bebf33266a;
 			};
 		};
 		6CE55C9597831172A6850C70 /* Dial ClockHandKit */ = {

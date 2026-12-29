@@ -54,10 +54,10 @@ struct Face: View {
                 patch("month-\(movement.month)", Layer.month, u)
                 patch("moon-\(Layer.moonIndex(moonAngle ?? movement.moon))", Layer.moon, u)
                 // every shadow falls on the dial, below every hand
-                ForEach(Layer.hands, id: \.id) { h in
+                ForEach(hands, id: \.id) { h in
                     turned(h, "\(h.name)-shadow", u).offset(x: 0.16 * h.z * u, y: 0.62 * h.z * u)
                 }
-                ForEach(Layer.hands, id: \.id) { h in turned(h, h.name, u) }
+                ForEach(hands, id: \.id) { h in turned(h, h.name, u) }
                 image("cap").photographic().frame(width: 0.08 * u, height: 0.08 * u)
             }
             .frame(width: 2 * Layer.view * u, height: 2 * Layer.view * u)
@@ -73,6 +73,8 @@ struct Face: View {
     private func patch(_ name: String, _ r: SIMD4<Float>, _ u: Double) -> some View {
         image(name).photographic().frame(width: Double(r.z) * 2 * u, height: Double(r.w) * 2 * u).offset(x: Double(r.x) * u, y: Double(r.y) * u)
     }
+    /// A widget that is redrawn once a minute leaves the seconds hand out, rather than show it stopped.
+    private var hands: [Layer.Hand] { live && !SystemClock.turnsHands ? Layer.hands.filter { $0.name != "seconds" } : Layer.hands }
     private func angle(_ h: Layer.Hand) -> Double {
         switch h.id { case 1: movement.date; case 2: movement.hour; case 3: movement.minute; default: movement.seconds }
     }
@@ -87,7 +89,7 @@ private struct Turning: ViewModifier {
     let id: Int, angle: Double, live: Bool
     func body(content: Content) -> some View {
         #if canImport(ClockHandKit)
-        if live, id != 1 {
+        if live, id != 1, SystemClock.turnsHands {
             content.clockHandRotationEffect(period: id == 2 ? .hourHand : id == 3 ? .minuteHand : .secondHand)
         } else { still(content) }
         #else
