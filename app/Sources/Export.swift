@@ -33,8 +33,11 @@ func exportLayers(_ r: Renderer, to dir: URL) throws {
     save(r.snapshot(m, size: 60, height: 60, sprite: 5, rect: SIMD4(0, 0, 0.04, 0.04)), "cap")
 }
 
-@MainActor func renderFace(_ m: Movement, layers: URL, moon: Double?, size: Int, to out: String) {
-    let f = Face(movement: m, moonAngle: moon) { n in
+@MainActor func renderFace(_ m: Movement, layers: URL, moon: Double?, size: Int, widget: Bool = false, to out: String) {
+    let f = Face(movement: m, moonAngle: moon, live: widget) { n in
+        if n.hasPrefix("plate-"), let q = Int(n.dropFirst(6)), let c = NSImage(contentsOf: layers.appendingPathComponent("plate.png"))?.cgImage(forProposedRect: nil, context: nil, hints: nil)?.cropping(to: Layer.cut(q, of: 1092)) {
+            return Image(decorative: c, scale: 1)
+        }
         guard let i = NSImage(contentsOf: layers.appendingPathComponent(n + ".png")) else { FileHandle.standardError.write(Data("missing layer \(n)\n".utf8)); exit(1) }
         return Image(nsImage: i)
     }

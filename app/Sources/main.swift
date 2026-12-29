@@ -41,7 +41,7 @@ if let dir = option("--export") {
     try exportLayers(Renderer(resources: resources, signature: signature), to: URL(fileURLWithPath: dir)); exit(0)
 }
 if let out = option("--face"), let dir = option("--layers") {
-    MainActor.assumeIsolated { renderFace(Movement(instant ?? Date()), layers: URL(fileURLWithPath: dir), moon: option("--moon").flatMap(Double.init), size: Int(option("--size") ?? "1092")!, to: out) }
+    MainActor.assumeIsolated { renderFace(Movement(instant ?? Date()), layers: URL(fileURLWithPath: dir), moon: option("--moon").flatMap(Double.init), size: Int(option("--size") ?? "1092")!, widget: args.contains("--widget"), to: out) }
     exit(0)
 }
 runDesktopClock(resources: resources, signature: signature, offset: instant?.timeIntervalSinceNow ?? 0, stats: args.contains("--stats"))

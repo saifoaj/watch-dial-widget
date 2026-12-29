@@ -13,7 +13,9 @@ or endorsed by any watchmaker.
 - The date hand points round the outer ring and jumps across the foot of the dial from the 15th to
   the 16th. Day, month and moon phase follow the calendar.
 - It sits on the desktop, above the wallpaper and below your windows. Drag it anywhere;
-  right-click for size, Open at Login and Quit.
+  right-click for size, background, Open at Login and Quit.
+- The background is a tile as wide, and as round at the corners, as Apple's own desktop widgets:
+  midnight blue, glass, black, or none.
 - Right-click also plays the *quantième à date sautante*: up to 31, quickly through 1 to 10, slower
   and slower to 15, then the leap to 16 in a tenth of a second, and back to today. And it opens a
   guide that shows, step by step, how to bring the moon phase of the real watch back into step, with
@@ -34,10 +36,21 @@ Check the time, calendar and moon logic:
 app/test.sh
 ```
 
-## The iPhone widget (not finished)
+## The iPhone app and widget (not yet run on a phone)
 
-`app/Shared/Face.swift` draws the same dial from exported pictures, which is all a phone widget can
-do. It has only been checked on a Mac so far. The widget itself still has to be built in Xcode.
+`phone/` is an Xcode project with a small app, which shows the whole watch, and a widget in two sizes.
+Both assemble the dial from exported pictures (`app/Shared/Face.swift`). The hands turn by themselves
+through [ClockHandKit](https://github.com/giljihun/ClockHandKit), which relies on a private part of
+Apple's WidgetKit: fine for a personal build, not for the App Store, and an iOS update may break it.
+
+It needs Xcode, an Apple Account added in Xcode, and `phone/Config/Local.xcconfig` with your
+`DEVELOPMENT_TEAM` and a `DIAL_BUNDLE_ID` of your own. Then, with the iPhone connected:
+
+```bash
+phone/install.sh
+```
+
+With a free account Apple lets the installation run for seven days; run the script again to renew it.
 
 ## Branding
 

@@ -1,0 +1,355 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+		B9275A798B8C8F454E8CA7A6 /* embed DialWidget.appex */ = {isa = PBXBuildFile; fileRef = 8E893C4DDD836852869AA6AD /* DialWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		D5FE2A3D7FCA7F2CB3CC745D /* link app */ = {isa = PBXBuildFile; productRef = 6CE55C9597831172A6850C70 /* Dial ClockHandKit */; };
+		0A233763B260E2EEC0427343 /* link widget */ = {isa = PBXBuildFile; productRef = 9C70B4AEA66683FF4F6D9E52 /* DialWidget ClockHandKit */; };
+
+		431387EB7262E1CFC79B125E /* proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* project */;
+			proxyType = 1;
+			remoteGlobalIDString = 50343C05B097E91ACFAFDD3A;
+			remoteInfo = DialWidget;
+		};
+		AFFE66A48841C12D942CA47F /* needs widget */ = {
+			isa = PBXTargetDependency;
+			target = 50343C05B097E91ACFAFDD3A /* DialWidget */;
+			targetProxy = 431387EB7262E1CFC79B125E /* proxy */;
+		};
+
+		269605D45C104F12CBCDC8FB /* embed */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				B9275A798B8C8F454E8CA7A6 /* embed DialWidget.appex */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+
+		D409433659834A6BF8BADE74 /* Dial.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Dial.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		8E893C4DDD836852869AA6AD /* DialWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DialWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		9566DC7DADD2C0C143F5A088 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/Signing.xcconfig; sourceTree = "<group>"; };
+
+		3D3D84B28CEE1D4C8C8A60FF /* folder App */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			name = App;
+			path = App;
+			sourceTree = "<group>";
+		};
+		0E1D709D341ACE230ED4DBDC /* folder Widget */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			name = Widget;
+			path = Widget;
+			sourceTree = "<group>";
+		};
+		A879141329B7758D15ABE976 /* folder Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			name = Shared;
+			path = ../app/Shared;
+			sourceTree = "<group>";
+		};
+		202EA194ABB0EDFB76E152AB /* folder Private */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			name = Private;
+			path = Private;
+			sourceTree = "<group>";
+		};
+
+		50A0C24BC240259233E3471D /* main group */ = {
+			isa = PBXGroup;
+			children = (
+				3D3D84B28CEE1D4C8C8A60FF /* folder App */,
+				0E1D709D341ACE230ED4DBDC /* folder Widget */,
+				A879141329B7758D15ABE976 /* folder Shared */,
+				202EA194ABB0EDFB76E152AB /* folder Private */,
+				9566DC7DADD2C0C143F5A088 /* Signing.xcconfig */,
+				068F80C7519D0528FB08E821 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		068F80C7519D0528FB08E821 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				D409433659834A6BF8BADE74 /* Dial.app */,
+				8E893C4DDD836852869AA6AD /* DialWidget.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+
+		9CF7DFEBCCE13F1AB31ED827 /* app sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2331EE6B2906914CEF3FD618 /* app frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D5FE2A3D7FCA7F2CB3CC745D /* link app */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7997353BBB6E901DB077E17E /* app resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		09840CA75CFDC392F8343AAE /* widget sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9447B957CB53C51CD1EB677D /* widget frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0A233763B260E2EEC0427343 /* link widget */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7857B430AB7F2539517A06D6 /* widget resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+
+		8F6C4A7F1AE4ADDF77DF1B39 /* Dial */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1E8C3CAEF162BBB25D3F8373 /* Dial configs */;
+			buildPhases = (
+				9CF7DFEBCCE13F1AB31ED827 /* app sources */,
+				2331EE6B2906914CEF3FD618 /* app frameworks */,
+				7997353BBB6E901DB077E17E /* app resources */,
+				269605D45C104F12CBCDC8FB /* embed */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				AFFE66A48841C12D942CA47F /* needs widget */,
+			);
+			fileSystemSynchronizedGroups = (
+				3D3D84B28CEE1D4C8C8A60FF /* folder App */,
+				A879141329B7758D15ABE976 /* folder Shared */,
+				202EA194ABB0EDFB76E152AB /* folder Private */,
+			);
+			name = Dial;
+			packageProductDependencies = (
+				6CE55C9597831172A6850C70 /* Dial ClockHandKit */,
+			);
+			productName = Dial;
+			productReference = D409433659834A6BF8BADE74 /* Dial.app */;
+			productType = "com.apple.product-type.application";
+		};
+		50343C05B097E91ACFAFDD3A /* DialWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CD8F3BB14478763EF270101B /* DialWidget configs */;
+			buildPhases = (
+				09840CA75CFDC392F8343AAE /* widget sources */,
+				9447B957CB53C51CD1EB677D /* widget frameworks */,
+				7857B430AB7F2539517A06D6 /* widget resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				0E1D709D341ACE230ED4DBDC /* folder Widget */,
+				A879141329B7758D15ABE976 /* folder Shared */,
+				202EA194ABB0EDFB76E152AB /* folder Private */,
+			);
+			name = DialWidget;
+			packageProductDependencies = (
+				9C70B4AEA66683FF4F6D9E52 /* DialWidget ClockHandKit */,
+			);
+			productName = DialWidget;
+			productReference = 8E893C4DDD836852869AA6AD /* DialWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+
+		46F86FAA6BBF9AC94A7E4595 /* project */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2600;
+				LastUpgradeCheck = 2600;
+			};
+			buildConfigurationList = 4CE1A76D33FA6431D72FD52E /* project configs */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 50A0C24BC240259233E3471D /* main group */;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				EB13DF3BFE796F59BC1C9DC9 /* package ClockHandKit */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 068F80C7519D0528FB08E821 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				8F6C4A7F1AE4ADDF77DF1B39 /* Dial */,
+				50343C05B097E91ACFAFDD3A /* DialWidget */,
+			);
+		};
+
+		EB13DF3BFE796F59BC1C9DC9 /* package ClockHandKit */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/giljihun/ClockHandKit.git";
+			requirement = {
+				kind = exactVersion;
+				version = 0.1.2;
+			};
+		};
+		6CE55C9597831172A6850C70 /* Dial ClockHandKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = EB13DF3BFE796F59BC1C9DC9 /* package ClockHandKit */;
+			productName = ClockHandKit;
+		};
+		9C70B4AEA66683FF4F6D9E52 /* DialWidget ClockHandKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = EB13DF3BFE796F59BC1C9DC9 /* package ClockHandKit */;
+			productName = ClockHandKit;
+		};
+
+		4A82E8A0F3530FA707F49670 /* project Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9566DC7DADD2C0C143F5A088 /* Signing.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		01B6FC029455F3E14FECFE73 /* Dial Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Dial;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DIAL_BUNDLE_ID)";
+				PRODUCT_NAME = Dial;
+			};
+			name = Debug;
+		};
+		773997E412245ACC173C02BF /* DialWidget Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Widget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Dial;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DIAL_BUNDLE_ID).widget";
+				PRODUCT_NAME = DialWidget;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		1A0FDD1B8F0357F6959505AB /* project Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9566DC7DADD2C0C143F5A088 /* Signing.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		7F636F31FF3DFBB609591177 /* Dial Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Dial;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DIAL_BUNDLE_ID)";
+				PRODUCT_NAME = Dial;
+			};
+			name = Release;
+		};
+		37B3490E9F02D960498E7AF5 /* DialWidget Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Widget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Dial;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DIAL_BUNDLE_ID).widget";
+				PRODUCT_NAME = DialWidget;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		4CE1A76D33FA6431D72FD52E /* project configs */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4A82E8A0F3530FA707F49670 /* project Debug */,
+				1A0FDD1B8F0357F6959505AB /* project Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1E8C3CAEF162BBB25D3F8373 /* Dial configs */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				01B6FC029455F3E14FECFE73 /* Dial Debug */,
+				7F636F31FF3DFBB609591177 /* Dial Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CD8F3BB14478763EF270101B /* DialWidget configs */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				773997E412245ACC173C02BF /* DialWidget Debug */,
+				37B3490E9F02D960498E7AF5 /* DialWidget Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+	};
+	rootObject = 46F86FAA6BBF9AC94A7E4595 /* project */;
+}

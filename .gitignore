@@ -12,3 +12,6 @@ personal/
 # build output
 build/
 archive/probes/dial-3d-standalone.html
+phone/Private/
+phone/Config/Local.xcconfig
+xcuserdata/

@@ -1,0 +1,3 @@
+// Defaults. The owner's team and identifier live in Local.xcconfig, which is never committed.
+DIAL_BUNDLE_ID = local.dial.phone
+#include? "Local.xcconfig"

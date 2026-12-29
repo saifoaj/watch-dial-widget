@@ -50,6 +50,18 @@ for today in [342.0, 63, 135, 225, 360] {
     check(near(arrive[16]! - leaving, 0.1, 0.003), "  15 to 16 in \(String(format: "%.3f", arrive[16]! - leaving)) s, about \(Int(((arrive[16]! - leaving) * 120).rounded())) frames; whole show \(String(format: "%.1f", Quantieme.length)) s")
 }
 
+print("phone schedule")
+for start in [at(2026, 12, 29, 21, 40, 7), at(2027, 1, 14, 9, 12), at(2027, 2, 28, 23, 58, 30)] {
+    let e = Schedule.moments(from: start, days: 2, calendar: cal); var worst = 0.0, same = true, k = 0
+    for i in 0..<(2 * 1440 - 10) {
+        let t = start.addingTimeInterval(Double(i) * 60); while k + 1 < e.count && e[k + 1] <= t { k += 1 }
+        let shown = Movement(e[k], calendar: cal), real = Movement(t, calendar: cal); var d = abs(shown.date - real.date); d = min(d, 360 - d); worst = max(worst, d)
+        if shown.day != real.day || shown.month != real.month || Schedule.moonStep(shown.moon) != Schedule.moonStep(real.moon) && Schedule.moonStep(shown.moon) + 1 != Schedule.moonStep(real.moon) { same = false }
+    }
+    check(same && worst < (start == at(2027, 2, 28, 23, 58, 30) ? 3.7 : 1.0) && e.count < 32 && zip(e, e.dropFirst()).allSatisfy { $0 < $1 }, "\(e.count) pictures cover two days, date hand within \(String(format: "%.1f", worst)) degrees")
+}
+check(Schedule.moments(from: at(2027, 1, 15, 20), calendar: cal).contains(at(2027, 1, 16)), "a new picture exactly at midnight for the leap to the 16th")
+
 print("setting the watch's moon")
 func plan(_ d: Date) -> MoonSetting { MoonSetting(d, calendar: cal) }
 check(plan(at(2026, 12, 29, 17)).presses == 5 && near(plan(at(2026, 12, 29, 17)).lastFull.timeIntervalSince(at(2026, 12, 24, 1, 28)), 0, 3600), "29 Dec 2026: 5 presses after the full moon of 24 Dec")
