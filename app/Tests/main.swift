@@ -135,6 +135,26 @@ for z in ["Asia/Dubai", "Europe/London", "America/New_York"] {
     check(ok, "\(z): changes exactly at midnight on 800 days running, clock changes included")
 }
 
+print("turning the crown")
+do {
+    let now = at(2026, 12, 30, 10, 8, 36), day = 86400.0
+    func turned(_ points: Double, _ seconds: Double) -> Travel { var t = Travel(at: 0, stopped: now); let n = max(1, Int(seconds * 60)); for _ in 0..<n { t.turn(points / Double(n), over: 1 / 60.0, radius: 24); t.step(1 / 60.0) }; for _ in 0..<60 { t.step(1 / 60.0) }; return t }
+    let slow = turned(60, 1.5), quick = turned(300, 0.3), back = turned(-300, 0.3)
+    check(slow.ahead > 1 * 3600 && slow.ahead < 2 * 3600, String(format: "a slow 60 points is %.1f hours", slow.ahead / 3600))
+    check(quick.ahead > 3 * day && quick.ahead < 10 * day && near(back.ahead, -quick.ahead, 1), String(format: "a flick of 300 points is %.1f days, and as many the other way", quick.ahead / day))
+    var far = turned(20000, 2); check(far.ahead == Travel.farthest || near(far.ahead, Travel.farthest, 60), "never more than \(Int(Travel.farthest / day)) days")
+    check(quick.shown(at: 5, now: now.addingTimeInterval(5)) == now.addingTimeInterval(quick.ahead) && quick.seconds(at: 5, now: 246) == 216, "held, the watch stands still, its seconds too")
+    for (n, t0) in [("a few hours", slow), ("days", quick), ("days back", back), ("a year", far)] {
+        var t = t0; let from = t.shown(at: 10, now: now.addingTimeInterval(10))!; t.release(at: 10, now: now.addingTimeInterval(10)); var times = [(Double, Double)](), x = 10.0, angle = 0.0
+        while let s = t.shown(at: x, now: now.addingTimeInterval(x)) { times.append((x, s.timeIntervalSince(now.addingTimeInterval(x)))); t.step(1 / 120.0); angle = t.angle; x += 1 / 120.0 }
+        let gap = abs(times[0].1), falls = zip(times, times.dropFirst()).allSatisfy { abs($0.1) >= abs($1.1) - 1e-6 && $0.1 * $1.1 >= -1e-6 }
+        check(near(times[0].1, from.timeIntervalSince(now.addingTimeInterval(10)), 0.01) && falls && abs(times.last!.1) < max(2, gap * 1e-4) && x - 10 > 0.75 && x - 10 < 1.6, String(format: "from %@ away it comes straight home in %.2f s, ending %.1f s off", n, x - 10, abs(times.last!.1)))
+        check(t.pull(at: x) < 0.001 && t.pushed! < x && t.pushed! > x - 0.05 && abs((angle / Travel.flute).rounded() * Travel.flute - angle) < 0.01, "   the crown is in, its flutes where they were")
+    }
+    far.release(at: 1, now: now); check(slow.pull(at: 0) == 0 && near(slow.pull(at: 0.6), 1, 0.01) && stride(from: 0.0, to: 1, by: 0.01).allSatisfy { slow.pull(at: $0) < 1.12 }, "it comes out with a small jerk")
+}
+for c in Soundtrack.Clip.allCases { let t = Soundtrack(clip: c), p = t.left.map(abs).max()!; check(p > 0.01 && p < 0.5 && t.left.last! == 0 && t.left.firstIndex { abs($0) == p }! < Int(0.02 * Soundtrack.rate), "\(c): sounds at once and dies away") }
+
 print("changing the strap")
 let swap = StrapChange(reach: 6.4), moments = stride(from: 0.0, to: StrapChange.length, by: 1 / 120.0).map { ($0, swap.at($0)!) }
 check(moments.first!.1 == StrapChange.Moment() && swap.at(StrapChange.length) == nil && moments.last!.1.whole == 1 && moments.last!.1.out < 0.0002, "begins and ends as one piece, with nothing left out of place")

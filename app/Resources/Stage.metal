@@ -26,7 +26,16 @@ static float3 bodyLight(float2 p, float px, float4 b, texture2d<float> sun, cons
     return c;
 }
 
-fragment float4 bodyF(VOut in [[stage_in]], texture2d<float> body [[texture(1)]], texture2d<float> sun [[texture(3)]], constant Params &P [[buffer(0)]]) {
+fragment float4 bodyF(VOut in [[stage_in]], texture2d<float> body [[texture(1)]], texture2d<float> sun [[texture(3)]], constant Params &P [[buffer(0)]], constant float *table [[buffer(1)]]) {
+    if (any(P.crown.xy != 0) && in.p.x > 1.39f && abs(in.p.y - .038f) < .56f && length(in.p) > 1.36f) {          // the crown in the hand is lit live, with its shadow
+        float px = fwidth(in.p.x), noise = hash(uint2(in.pos.xy)); Rng g = { (uint(in.pos.x) * 1973u + uint(in.pos.y) * 9277u) | 1u }; g.next(); g.next(); float4 sum = 0; const int N = 24;
+        for (int i = 0; i < N; i++) {
+            float2 p = in.p + (fract(float2(.7549f, .5698f) * (i + noise)) - .5f) * px; float3 c, s = 0; float u, v, rim; if (lugSide(p, u, v, rim) < 0) continue;
+            if (crownAt(p, P.crown.x, P.crown.y, P.crown.z, false, 0, table, g, c)) { if (P.sun.x > 0) crownAt(p, P.crown.x, P.crown.y, P.crown.z, true, P.sun.w, table, g, s); sum += float4(min(c, 6.f) * roomAt(p, P) + min(s, 6.f) * P.sun.rgb, 1); }
+        }
+        float a = sum.w / N, dark = cast(outline(in.p - CAST, wears(P), P.crown.x), outline(in.p, wears(P), P.crown.x)) * mix(1.f, smoothstep(1.75f, 1.62f, in.p.x), saturate(P.crown.x * 20)); float u, v, rim;
+        if (a > 0 || lugSide(in.p, u, v, rim) > px) return float4(a > 0 ? encode(tone(sum.rgb / sum.w, P.exposure) + (noise - .5f) / 255) * a : float3(0), a + (1 - a) * dark);
+    }
     float4 b = bodyAt(body, in.p, fwidth(in.p.x), true) * smoothstep(1.345f, 1.360f, length(in.p)); if (b.a <= 0) return 0;      // nothing under the dial
     float3 c = tone(bodyLight(in.p, fwidth(in.p.x), b, sun, P), P.exposure) + (hash(uint2(in.pos.xy)) - .5) / 255;
     return float4(encode(c) * b.a, b.a);

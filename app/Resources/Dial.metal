@@ -16,6 +16,8 @@ struct Params {
     float4 rect;                       // centre x, y, half-width, half-height; all zero = whole canvas
     float4 ambient, sun;               // the room's light and a low sun's, rgb; sun.w: its side, 1 right, -1 left
     float4 lean;                       // xy: how far the watch leans towards the pointer; z: 1 while only the sun is being traced
+    float4 crown;                      // how far out, how far turned, how blurred by turning; w: 1 while the calendar is not today's
+    float4 span;                       // degrees the hour and the minute hand cross during this frame
 };
 
 // ---------- shapes ----------
@@ -130,6 +132,7 @@ kernel void buildRelief(texture2d<float, access::write> outH [[texture(0)]],
     constexpr sampler smp(filter::linear);
     float n = outH.get_width(); float px = 2*VIEW/n;
     float2 p = (float2(id) + .5) * px - VIEW;
+    if (P.rect.z > 0) { float2 c = abs(p - P.rect.xy) - P.rect.zw - .10f; if (max(c.x, c.y) > 0) return; }        // only a part is wanted; the rest stays as it was
     float z = 0;
     for (int i = 0; i < 16; i++) z += surface(p + (float2(i&3, i>>2) - 1.5) * px / 4, P.moon, relief, smp).z;
     outH.write(z / 16, id);
@@ -355,8 +358,9 @@ static float shade(float2 p, float z, int level, constant Params &P, float dithe
     #define NEAR(I, L, Z, D) { float2 q = p + float2(-.16, -.62) * (Z - z); near[I] = level < L && z < Z - .001 && (D) < 1.27f * (Z - z) + .01f; }
     NEAR(0, 1, Z_SEC, smallSeconds(q, P.seconds).d)
     NEAR(1, 2, Z_DATE, P.dateSpan < .25f ? dateHand(q, P.date).d : inSweep(q, 1.27f * (Z_DATE - z), P) ? 0.f : 9.f)
-    NEAR(2, 3, Z_HOUR, dauphine(q, P.hour, .655, .080, .165, .080, .340).d)
-    NEAR(3, 4, Z_MIN, dauphine(q, P.minute, .982, .076, .152, .094, .508).d)
+    // a hand that spins has no shadow to speak of
+    NEAR(2, 3, Z_HOUR, P.span.x < .25f ? dauphine(q, P.hour, .655, .080, .165, .080, .340).d : P.span.x < 40 ? 0.f : 9.f)
+    NEAR(3, 4, Z_MIN, P.span.y < .25f ? dauphine(q, P.minute, .982, .076, .152, .094, .508).d : P.span.y < 40 ? 0.f : 9.f)
     if (!(near[0] || near[1] || near[2] || near[3])) return 1;
     float lit = 0; const int N = 56;
     for (int i = 0; i < N; i++) {
@@ -367,8 +371,8 @@ static float shade(float2 p, float z, int level, constant Params &P, float dithe
         #define UNDER(Z, D) { float2 q = p + s * (Z - z); b = max(b, smoothstep(.0015f, -.0015f, D)); }
         if (near[0]) UNDER(Z_SEC, smallSeconds(q, P.seconds).d)
         if (near[1]) UNDER(Z_DATE, dateHand(q, P.date + P.dateSpan * (fract(i * .618034f) - .5f)).d)
-        if (near[2]) UNDER(Z_HOUR, dauphine(q, P.hour, .655, .080, .165, .080, .340).d)
-        if (near[3]) UNDER(Z_MIN, dauphine(q, P.minute, .982, .076, .152, .094, .508).d)
+        if (near[2]) UNDER(Z_HOUR, dauphine(q, P.hour + P.span.x * (fract(i * .618034f) - .5f), .655, .080, .165, .080, .340).d)
+        if (near[3]) UNDER(Z_MIN, dauphine(q, P.minute + P.span.y * (fract(i * .618034f) - .5f), .982, .076, .152, .094, .508).d)
         lit += 1 - b;
     }
     return lit / N;
@@ -407,6 +411,17 @@ static float4 spriteOf(int id, float2 p, float px, constant Params &P, constant 
     }
     Hand k = SHAPE(p); float a = saturate(.5 - k.d / px);
     return a > 0 ? float4(handColour(k, p, z, 9, P, table, 0) * a, a) : float4(0);
+}
+
+/// The share of the frame for which a hand sweeping `span` degrees about `deg` covers p.
+static float swept(float2 p, float deg, float span, float tip, float halfW, float tail) {
+    float r = max(length(p), 1e-3f), a = atan2(p.x, -p.y) * 180 / PI - deg, sum = 0; span = min(span, 360.f);
+    for (int e = 0; e < 2; e++) {                                   // the hand, and its tail on the other side
+        float reach = e ? tail : tip; if (r > reach) continue;
+        float half_ = min(atan(halfW * (1 - r / reach) / r) * 180 / PI, 90.f), at = a + 180 * e; at -= 360 * round(at / 360);
+        for (int k = -1; k <= 1; k++) sum += max(0.f, min(at + 360 * k + half_, span * .5f) - max(at + 360 * k - half_, -span * .5f));
+    }
+    return saturate(sum / span);
 }
 
 /// The baked dial `b` at p with the live hands over it: linear light, and the watch's own coverage.
@@ -451,10 +466,13 @@ static float4 withHands(float2 p, float px, float4 b, float3 sun, texture2d<floa
             if (cover > 0) { hand.base = base / cover; c = mix(c, handColour(hand, p, Z_DATE, 2, P, table, dither), cover / N); }
         }
         #define FLANK(D, G) c = mix(c, float3(G), .85f * saturate(.5 - (D) / px));
+        #define SWEPT(Z, L, D, S, ...) { float a = swept(UP(Z), D, S, __VA_ARGS__); if (a > 0) { Hand k; k.d = -1; k.n = float3(0, 0, 1); k.base = .87f; k.rough = .3f; k.metal = true; c = mix(c, handColour(k, p, Z, L, P, table, dither), a); } }
+        if (P.span.x >= .25f) SWEPT(Z_HOUR, 3, P.hour, P.span.x, .655, .080, .165) else {
         FLANK(dauphine(UP(Z_HOUR) - float2(0, .0032), P.hour, .655, .080, .165, .080, .340).d, .10)
-        OVER(dauphine(UP(Z_HOUR), P.hour, .655, .080, .165, .080, .340, px), Z_HOUR, 3)
+        OVER(dauphine(UP(Z_HOUR), P.hour, .655, .080, .165, .080, .340, px), Z_HOUR, 3) }
+        if (P.span.y >= .25f) SWEPT(Z_MIN, 4, P.minute, P.span.y, .982, .076, .152) else {
         FLANK(dauphine(UP(Z_MIN) - float2(0, .0032), P.minute, .982, .076, .152, .094, .508).d, .07)
-        OVER(dauphine(UP(Z_MIN), P.minute, .982, .076, .152, .094, .508, px), Z_MIN, 4)
+        OVER(dauphine(UP(Z_MIN), P.minute, .982, .076, .152, .094, .508, px), Z_MIN, 4) }
         float2 top = UP(Z_CAP); float cd = cap(top);
         { Hand k; k.d = cd; k.n = normalize(float3(top / .0285 * .30 * smoothstep(.1f, 1.f, length(top) / .0285f), 1)); k.base = .96; k.rough = .24; k.metal = true;
           float ring = saturate(.5 - (cd - .0022f) / px); c = mix(c, c * .42, ring);
@@ -467,6 +485,13 @@ static float4 withHands(float2 p, float px, float4 b, float3 sun, texture2d<floa
     return float4(c, b.a);
 }
 
+/// The low sun on the dial at p. While the calendar is being turned, its windows and the moon take the sun of the dial around them.
+static float3 sunAt(texture2d<float> sun, texture2d<float> base, float2 p, float4 b, constant Params &P) {
+    constexpr sampler smp(filter::linear, mip_filter::linear); float2 uv = p / (2*VIEW) + .5f, day = abs(float2(abs(p.x) - .2505f, p.y + .3095f)) - float2(.131f, .082f), moon = abs(p - float2(0, .372f)) - float2(.336f, .172f);
+    if (P.crown.w == 0 || min(max(day.x, day.y), max(moon.x, moon.y)) > 0) return sun.sample(smp, uv).rgb;
+    float3 s = sun.sample(smp, uv, level(log2(sun.get_width() * .030f))).rgb, l = base.sample(smp, uv, level(log2(base.get_width() * .030f))).rgb; return b.rgb * s / max(l, .02f);
+}
+
 fragment float4 quadF(VOut in [[stage_in]], texture2d<float> base [[texture(0)]], texture2d<float> sun [[texture(3)]], texture2d<float> facet [[texture(4)]],
                       constant Params &P [[buffer(0)]], constant float *table [[buffer(1)]]) {
     constexpr sampler smp(filter::linear, mip_filter::linear);
@@ -476,7 +501,7 @@ fragment float4 quadF(VOut in [[stage_in]], texture2d<float> base [[texture(0)]]
         return float4(saturate(select(1.055 * pow(max(c, 0.f), 1/2.4) - .055, 12.92 * c, c < .0031308)) * s.a, s.a);
     }
     float dither = hash(uint2(in.pos.xy));
-    float4 w = withHands(p, px, base.sample(smp, p / (2*VIEW) + .5), P.sun.x > 0 ? sun.sample(smp, p / (2*VIEW) + .5).rgb : float3(0), facet, P, table, dither); float3 c = w.rgb;
+    float4 b = base.sample(smp, p / (2*VIEW) + .5), w = withHands(p, px, b, P.sun.x > 0 ? sunAt(sun, base, p, b, P) : float3(0), facet, P, table, dither); float3 c = w.rgb;
     c = tone(c, P.exposure) + (dither - .5) / 255;
     float alpha = w.a;
     // soft contact shadow on the desktop

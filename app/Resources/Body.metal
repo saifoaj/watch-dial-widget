@@ -133,11 +133,11 @@ static float lugSide(float2 p, thread float &u, thread float &v, thread float &r
 }
 
 /// Smooth, rounded distance to the watch, for its shadow only.
-static float outline(float2 p, int style) {
+static float outline(float2 p, int style, float pull = 0) {
     float2 a = abs(p);
     float d = smin(length(p) - 1.402f, sdBox(a - float2(.42f, 1.0f), float2(.42f, p.y < 0 ? .50f : .68f), .12f), .10f);
     d = smin(d, a.x - strapHalf(max(a.y, 1.3f), style), .06f);
-    return smin(d, sdBox(p - float2(1.485f, .038f), float2(.092f, .188f), .03f), .03f);
+    return smin(d, sdBox(p - float2(1.485f + pull, .038f), float2(.092f, .188f), .03f), .03f);
 }
 /// The same with the strap off, and the strap by itself with its halves drawn `off` away from the case.
 static float outlineCase(float2 p) {
@@ -246,6 +246,23 @@ static float steelSun(Steel k, float3 v, float side) {
 /// Fine scratches of the brush, along the strap.
 static float brushing(float2 p) { return .52f * vnoise(float2(p.x * 430 + 731, p.y * 52 + 450)) + .36f * vnoise(float2(p.x * 235 + 431, p.y * 30 + 350)) + .12f * vnoise(float2(p.x * 90 + 143, p.y * 9 + 70)); }
 
+/// The crown at p, a fluted cylinder on its side: `pull` out along its stem, turned by `angle`, its flutes blurred by `soft`. False beside it.
+static bool crownAt(float2 p, float pull, float angle, float soft, bool sunOnly, float side, constant float *table, thread Rng &g, thread float3 &c) {
+    float2 q = p - float2(1.48f + pull, .038f); float R = q.x < .047f ? .188f : .155f;
+    if (q.x > -.085f && q.x < .097f && abs(q.y) < R - (q.x < -.030f ? (-.030f - q.x) * 1.1f : 0.f)) {
+        float f = asin(clamp(q.y / R, -1.f, 1.f)), tilt = 0;
+        bool ribs = q.x > -.040f && q.x < .047f;
+        if (ribs) f += .62f * (1 - soft) * sin((f + angle) * 17.f + .6f); if (q.x > .083f) tilt = (q.x - .083f) * 55; if (ribs && q.x > .036f) tilt = .7f; if (ribs && q.x < -.028f) tilt = -.7f;
+        float3 n = normalize(float3(tilt, sin(f), max(cos(f), .12f))), d = gloss(n, ribs ? .16f : .12f, g); d.z = max(d.z, .02f);
+        c = .92f * (sunOnly ? float3(lamp(d, side) + .10f) : studio(p * .75f, d, table)) * (q.x < -.040f ? .30f : 1.f); if (abs(q.x - .047f) < .004f) c *= .25f; return true;
+    }
+    if (pull > 0 && q.x <= -.085f && p.x > 1.39f && abs(q.y) < .062f) {                          // the stem's tube, seen only when it is out
+        float3 n = normalize(float3(.25f * sin(q.x * 420.f), q.y / .062f, sqrt(max(.05f, 1 - q.y * q.y / .003844f)))), d = gloss(n, .22f, g); d.z = max(d.z, .02f);
+        c = .62f * (sunOnly ? float3(lamp(d, side) + .06f) : studio(p * .75f, d, table)) * smoothstep(1.395f, 1.430f, p.x) * mix(.45f, 1.f, smoothstep(-.088f, -.112f, q.x)); return true;
+    }
+    return false;
+}
+
 kernel void bodyTrace(texture2d<float, access::read_write> acc [[texture(0)]], texture2d<float> Z [[texture(1)]], texture2d<float> K [[texture(2)]], constant Params &P [[buffer(0)]],
                       constant float *table [[buffer(1)]], uint2 id [[thread_position_in_grid]]) {
     float px = 2 * BODY_X / acc.get_width(), reach = reachOf(Z);
@@ -278,14 +295,7 @@ kernel void bodyTrace(texture2d<float, access::read_write> acc [[texture(0)]], t
             float side = smoothstep(0.f, .03f, strapHalf(t, style) - abs(p.x)) * .8f + .2f;
             c = (base * irr + spec) * ao * side * (piece ? .22f + .78f * smoothstep(0.f, .07f, r - STRAPEND) : overhang(p, style)); a = 1;      // by itself, its end is seen to be rolled over
         } else if (piece != 2) {
-            float2 q = p - float2(1.48f, .038f); float R = q.x < .047f ? .188f : .155f;              // crown, a fluted cylinder on its side
-            if (q.x > -.085f && q.x < .097f && abs(q.y) < R - (q.x < -.030f ? (-.030f - q.x) * 1.1f : 0.f)) {
-                float f = asin(clamp(q.y / R, -1.f, 1.f)), tilt = 0;
-                bool ribs = q.x > -.040f && q.x < .047f;
-                if (ribs) f += .62f * sin(f * 17.f + .6f); if (q.x > .083f) tilt = (q.x - .083f) * 55; if (ribs && q.x > .036f) tilt = .7f; if (ribs && q.x < -.028f) tilt = -.7f;
-                float3 n = normalize(float3(tilt, sin(f), max(cos(f), .12f))), d = gloss(n, ribs ? .16f : .12f, g); d.z = max(d.z, .02f);
-                c = .92f * (sunOnly ? float3(lamp(d, P.sun.w) + .10f) : studio(p * .75f, d, table)) * (q.x < -.040f ? .30f : 1.f); if (abs(q.x - .047f) < .004f) c *= .25f; a = 1;
-            }
+            if (crownAt(p, 0, 0, 0, sunOnly, P.sun.w, table, g, c)) a = 1;
         }
         if (piece) { sum += float4(min(c, 6.f), a); continue; }
         if (a == 0 && abs(p.x) < .73f && t > 1.1f && t < (p.y < 0 ? 1.50f : 1.68f)) { c = sunOnly ? 0.f : .004f; a = 1; }     // the slit between strap and lug

@@ -33,4 +33,26 @@ final class Player {
         }
     }
     private func close() { node?.stop(); engine?.stop(); node = nil; engine = nil }
+
+    // MARK: sounds that cannot be known beforehand
+
+    private var hand: (engine: AVAudioEngine, voices: [AVAudioPlayerNode], clips: [Soundtrack.Clip: AVAudioPCMBuffer])?, next = 0, taps = 0
+    /// Plays a small sound at once. The speakers are kept for a few seconds in case more follow.
+    func tap(_ c: Soundtrack.Clip, level: Float = 1, pan: Float = 0) {
+        queue.async { [self] in
+            if hand == nil {
+                let e = AVAudioEngine(), f = AVAudioFormat(standardFormatWithSampleRate: Soundtrack.rate, channels: 2)!; var clips = [Soundtrack.Clip: AVAudioPCMBuffer]()
+                for c in Soundtrack.Clip.allCases {
+                    let t = Soundtrack(clip: c), b = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: AVAudioFrameCount(t.left.count))!; b.frameLength = b.frameCapacity
+                    t.left.withUnsafeBufferPointer { b.floatChannelData![0].update(from: $0.baseAddress!, count: $0.count) }; t.right.withUnsafeBufferPointer { b.floatChannelData![1].update(from: $0.baseAddress!, count: $0.count) }; clips[c] = b
+                }
+                let voices = (0..<8).map { _ in AVAudioPlayerNode() }; for v in voices { e.attach(v); e.connect(v, to: e.mainMixerNode, format: f) }
+                if args.contains("--mute") { e.mainMixerNode.outputVolume = 0 }
+                do { try e.start() } catch { return }; voices.forEach { $0.play() }; hand = (e, voices, clips)
+            }
+            guard let h = hand else { return }; let v = h.voices[next % h.voices.count]; next += 1; taps += 1; let mine = taps
+            v.volume = level; v.pan = max(-1, min(1, pan)); v.scheduleBuffer(h.clips[c]!, at: nil, options: .interrupts)
+            queue.asyncAfter(deadline: .now() + 4) { if self.taps == mine { self.hand?.engine.stop(); self.hand = nil } }
+        }
+    }
 }

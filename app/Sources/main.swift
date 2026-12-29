@@ -55,6 +55,18 @@ if let dir = option("--swap") {
     var costs = [Double](); for i in 0..<Int(StrapChange.length * 120) { let now = change.at(Double(i) / 120)!; _ = r.swapPicture(now.next ? b : a, now.next ? new : old, now, width: 890, height: 3928, rect: SIMD4(0, 0, 1.75, 7.73)); costs.append(r.cost * 1000) }
     costs.sort(); print(String(format: "%d frames at 890 x 3928: graphics time median %.2f ms, slowest %.2f ms", costs.count, costs[costs.count / 2], costs.last!)); exit(0)
 }
+if let out = option("--turned"), let to = option("--to").flatMap({ s -> Date? in let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"; f.locale = Locale(identifier: "en_US_POSIX"); return f.date(from: s) }) {
+    // the watch at `--time` turned by its crown to `--to`; `--crown out,angle,blur`, `--run` seconds covered in the frame. Also what the dial would be if traced whole
+    let r = try Renderer(resources: resources, signature: signature), m = Movement(instant ?? Date()), n = Movement(to), u = Double(option("--size") ?? "") ?? 330, reach = Double(option("--reach") ?? "") ?? 2.0; wear(r); r.use(r.bake(m, samples: 256)); light(r, m, samples: 128)
+    let whole = r.bake(n, samples: 256), side = Int(2.92 * u), w = Int(3.5 * u), h = Int(2 * reach * u), plain = r.snapshot(n, size: side, from: whole, asLit: true), t0 = Date()
+    r.beginTurning(m); for p in Renderer.Part.allCases { let t = Date(), x = r.trace(p, at: n, samples: p == .moon ? 72 : 96); r.lay(p, x); print(String(format: "%@ %.0f ms", "\(p)", Date().timeIntervalSince(t) * 1000)) }; print(String(format: "turned in %.0f ms", Date().timeIntervalSince(t0) * 1000))
+    let k = (option("--crown") ?? "0,0,0").split(separator: ",").map { Float($0)! }; r.crown = SIMD3(k[0] * 0.062, k[1], k[2]); let body = r.bakeBody()
+    func put(_ face: CGImage, _ path: String) {
+        let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.draw(r.bodyPicture(body, width: w, height: h, rect: SIMD4(0, 0, 1.75, Float(reach)), asLit: true), in: CGRect(x: 0, y: 0, width: w, height: h)); c.draw(face, in: CGRect(x: (w - side) / 2, y: (h - side) / 2, width: side, height: side)); writePNG(c.makeImage()!, path)
+    }
+    put(r.snapshot(n, size: side, run: Double(option("--run") ?? "") ?? 0, asLit: true), out); print(String(format: "drawn in %.2f ms", r.cost * 1000)); r.crown = .zero; put(plain, out.replacingOccurrences(of: ".png", with: "-whole.png")); exit(0)
+}
 if let out = option("--strap-track") { let t = Soundtrack(changeTo: Strap(rawValue: option("--strap") ?? "") ?? .tan, from: .black, pan: 0.2); try t.wav.write(to: URL(fileURLWithPath: out)); exit(0) }
 if let out = option("--track") {
     let m = Movement(instant ?? Date()), t0 = Date(), t = Soundtrack(show: Show(demo: Quantieme(from: m.date, today: m.date), x: 1200, y: 400, unit: 120, width: 1512, height: 982, strap: true), beat: 0.05, pan: 0.5)

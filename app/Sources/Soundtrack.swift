@@ -41,6 +41,19 @@ struct Soundtrack {
         strike(C.snap, [(150, 0.8, 0.026), (320, 0.35, 0.012)], grain: 0.2, 0.002, level: 0.16, pan: pan, send: 0.05); finish()
     }
 
+    /// The small sounds of the crown, played as they are needed.
+    enum Clip: CaseIterable { case pull, push, tick, day }
+    init(clip: Clip) {
+        let n = Int(0.35 * Self.rate); left = Array(repeating: 0, count: n); right = left; sendL = left; sendR = left
+        switch clip {
+        case .pull: strike(0, [(1480, 0.5, 0.010), (2720, 0.5, 0.008), (4650, 0.4, 0.006)], grain: 0.7, 0.0012, level: 0.17, pan: 0, send: 0.12); strike(0, [(240, 0.8, 0.012)], grain: 0, 0.001, level: 0.12, pan: 0, send: 0)
+        case .push: strike(0, [(980, 0.5, 0.016), (1910, 0.5, 0.013), (3620, 0.45, 0.012), (5900, 0.25, 0.008)], grain: 0.9, 0.0016, level: 0.23, pan: 0, send: 0.16); strike(0, [(150, 0.8, 0.022)], grain: 0, 0.001, level: 0.20, pan: 0, send: 0)
+        case .tick: strike(0, [(3900, 0.5, 0.0024), (6100, 0.4, 0.0017)], grain: 0.4, 0.0006, level: 0.045, pan: 0, send: 0.05)
+        case .day: strike(0, [(1850, 0.5, 0.008), (3120, 0.5, 0.006), (4680, 0.34, 0.005), (7350, 0.24, 0.003)], grain: 0.5, 0.0010, level: 0.095, pan: 0, send: 0.12)
+        }
+        finish()
+    }
+
     private mutating func random() -> Double { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return Double(seed) / Double(UInt32.max) }
     private static func sides(_ pan: Double) -> (Float, Float) { let a = (min(1, max(-1, pan)) + 1) * .pi / 4; return (Float(cos(a) * 1.414), Float(sin(a) * 1.414)) }
 

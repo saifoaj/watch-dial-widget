@@ -9,6 +9,7 @@ struct Params {
     var exposure: Float = 1, hideHands: Float = 0, sprite: Float = 0, dateSpan: Float = 0
     var rect = SIMD4<Float>(repeating: 0)
     var ambient = SIMD4<Float>(1, 1, 1, 0), sun = SIMD4<Float>(0, 0, 0, 1), lean = SIMD4<Float>(repeating: 0)
+    var crown = SIMD4<Float>(repeating: 0), span = SIMD4<Float>(repeating: 0)
 }
 
 /// The lit dial, and which way its polished parts face.
@@ -34,6 +35,8 @@ final class Renderer {
     var light = Daylight(), lean = SIMD2<Float>()
     /// The dial, and the body, under a low sun alone; needed only around sunrise and sunset.
     var sunDial: MTLTexture?, sunBody: MTLTexture?
+    /// The crown while it is in the hand: how far out, how far turned, how blurred.
+    var crown = SIMD3<Float>()
     private let dark: MTLTexture
     /// Used by every body baked or drawn from now on.
     var strap = Strap.black
@@ -82,9 +85,10 @@ final class Renderer {
     /// Path-trace the dial for a given calendar state. Slow (seconds); call off the main thread.
     func bake(_ m: Movement, samples: Int, only rect: SIMD4<Float> = .zero) -> Dial { bake(m, samples: samples, only: rect, sunFrom: nil) }
     /// The same dial lit by nothing but a low sun from the right, 1, or the left, -1.
-    func bakeSun(_ m: Movement, side: Float, samples: Int) -> MTLTexture { bake(m, samples: samples, only: .zero, sunFrom: side).light }
+    func bakeSun(_ m: Movement, side: Float, samples: Int, size: Int? = nil) -> MTLTexture { bake(m, samples: samples, only: .zero, sunFrom: side, size: size).light }
 
-    private func bake(_ m: Movement, samples: Int, only rect: SIMD4<Float>, sunFrom side: Float?) -> Dial {
+    private func bake(_ m: Movement, samples: Int, only rect: SIMD4<Float>, sunFrom side: Float?, size: Int? = nil) -> Dial {
+        let bakeSize = size ?? bakeSize
         let ctx = art.ink(day: m.day, month: m.month, moon: m.moon)
         let ink = Self.texture(device, .rgba8Unorm_srgb, reliefSize, .shaderRead, .shared)
         ink.replace(region: MTLRegionMake2D(0, 0, reliefSize, reliefSize), mipmapLevel: 0, withBytes: ctx.data!, bytesPerRow: reliefSize * 4)
@@ -113,9 +117,50 @@ final class Renderer {
         return Dial(light: out, facets: F)
     }
 
-    func use(_ t: Dial) { base = t }
+    func use(_ t: Dial) { if live == nil { base = t } else { live!.home = t } }
+
+    // MARK: turning the calendar
+
+    /// The parts of the dial that show the calendar, and what each says on a given day.
+    enum Part: CaseIterable { case day, month, moon
+        var rect: SIMD4<Float> { self == .day ? Layer.day : self == .month ? Layer.month : Layer.moon }
+        func says(_ m: Movement) -> String { self == .day ? m.day : self == .month ? m.month : "\(Int(m.moon.rounded()))" }
+    }
+    /// While the crown is out the dial is a copy whose calendar can be exchanged part by part.
+    private var live: (home: Dial, H: MTLTexture, M: MTLTexture, sum: MTLTexture, out: MTLTexture)?
+    var turning: Bool { live != nil }
+    func beginTurning(_ m: Movement) {
+        guard live == nil, let home = base else { return }
+        func t(_ f: MTLPixelFormat, _ n: Int) -> MTLTexture { Self.texture(device, f, n, [.shaderRead, .shaderWrite, .renderTarget], .private) }
+        let l = (home: home, H: t(.r32Float, reliefSize), M: t(.r8Uint, reliefSize), sum: t(.rgba32Float, bakeSize), out: t(.rgba16Float, bakeSize)), copy = Self.texture(device, .rgba16Float, bakeSize, [.shaderRead], .private, mips: true)
+        let cb = queue.makeCommandBuffer()!, b = cb.makeBlitCommandEncoder()!; b.copy(from: home.light, to: copy); b.endEncoding(); var P = Params(); P.moon = Float(m.moon); run(cb, build, reliefSize, [l.H, l.M, applied], P); cb.commit()
+        live = l; base = Dial(light: copy, facets: home.facets)
+    }
+    func endTurning() { if let l = live { live = nil; base = l.home } }
+    /// Where a part lies on the baked dial, in pixels.
+    private func region(_ r: SIMD4<Float>) -> MTLRegion {
+        let k = Float(bakeSize) / 2.92, x = Int((r.x - r.z + 1.46) * k), y = Int((r.y - r.w + 1.46) * k); return MTLRegionMake2D(x, y, Int(r.z * 2 * k), Int(r.w * 2 * k))
+    }
+    /// One part of the calendar as it is at `m`, traced by itself. Off the main thread.
+    func trace(_ part: Part, at m: Movement, samples: Int) -> MTLTexture? {
+        guard let l = live else { return nil }
+        let ctx = art.ink(day: m.day, month: m.month, moon: m.moon), ink = Self.texture(device, .rgba8Unorm_srgb, reliefSize, .shaderRead, .shared); ink.replace(region: MTLRegionMake2D(0, 0, reliefSize, reliefSize), mipmapLevel: 0, withBytes: ctx.data!, bytesPerRow: reliefSize * 4)
+        var P = Params(); P.moon = Float(m.moon); P.width = UInt32(bakeSize); P.rect = part.rect; P.spp = 2
+        var cb = bakeQueue.makeCommandBuffer()!; let r = MTLRenderPassDescriptor(); r.colorAttachments[0].texture = l.sum; r.colorAttachments[0].loadAction = .clear; r.colorAttachments[0].storeAction = .store; r.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        cb.makeRenderCommandEncoder(descriptor: r)!.endEncoding(); if part == .moon { run(cb, build, reliefSize, [l.H, l.M, applied], P) }; cb.commit()
+        for f in 1...max(1, samples / 2) { cb = bakeQueue.makeCommandBuffer()!; P.frame = UInt32(f); run(cb, trace, bakeSize, [l.sum, l.H, l.M, ink], P); cb.commit() }
+        cb = bakeQueue.makeCommandBuffer()!; P.frame = UInt32(max(1, samples / 2)); run(cb, resolve, bakeSize, [l.sum, l.out], P)
+        let g = region(part.rect), out = Self.texture(device, .rgba16Float, g.size.width, .shaderRead, .private, height: g.size.height), b = cb.makeBlitCommandEncoder()!
+        b.copy(from: l.out, sourceSlice: 0, sourceLevel: 0, sourceOrigin: g.origin, sourceSize: g.size, to: out, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin()); b.endEncoding(); cb.commit(); cb.waitUntilCompleted(); return out
+    }
+    /// Puts a traced part into the dial, or with nil the one that was there before.
+    func lay(_ part: Part, _ t: MTLTexture?) {
+        guard let l = live, let base else { return }
+        let g = region(part.rect), cb = queue.makeCommandBuffer()!, b = cb.makeBlitCommandEncoder()!
+        b.copy(from: t ?? l.home.light, sourceSlice: 0, sourceLevel: 0, sourceOrigin: t == nil ? g.origin : MTLOrigin(), sourceSize: g.size, to: base.light, destinationSlice: 0, destinationLevel: 0, destinationOrigin: g.origin); b.generateMipmaps(for: base.light); b.endEncoding(); cb.commit()
+    }
     private func shine(_ P: inout Params, _ day: Float = 1) {
-        P.ambient = SIMD4(SIMD3(repeating: 1) + (light.ambient - SIMD3(repeating: 1)) * day, light.night * day); P.lean = SIMD4(lean.x, lean.y, 0, strap.index)
+        P.ambient = SIMD4(SIMD3(repeating: 1) + (light.ambient - SIMD3(repeating: 1)) * day, light.night * day); P.lean = SIMD4(lean.x, lean.y, 0, strap.index); P.crown = SIMD4(crown, live == nil ? 0 : 1)
         if sunDial != nil { P.sun = SIMD4(light.sun * day, light.side) }
     }
 
@@ -151,9 +196,9 @@ final class Renderer {
         var P = Params(); P.exposure = exposure; P.rect = rect; P.lean.w = strap.index; if asLit { shine(&P); if sunBody == nil { P.sun.x = 0 } }
         let cb = queue.makeCommandBuffer()!, r = MTLRenderPassDescriptor(); r.colorAttachments[0].texture = tex; r.colorAttachments[0].loadAction = .clear; r.colorAttachments[0].storeAction = .store
         let e = cb.makeRenderCommandEncoder(descriptor: r)!; e.setRenderPipelineState(bodyQuad); e.setVertexBytes(&P, length: MemoryLayout<Params>.stride, index: 0)
-        e.setFragmentBytes(&P, length: MemoryLayout<Params>.stride, index: 0); e.setFragmentTexture(body, index: 1); e.setFragmentTexture(sunBody ?? dark, index: 3); e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4); e.endEncoding()
+        e.setFragmentBytes(&P, length: MemoryLayout<Params>.stride, index: 0); e.setFragmentBuffer(table, offset: 0, index: 1); e.setFragmentTexture(body, index: 1); e.setFragmentTexture(sunBody ?? dark, index: 3); e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4); e.endEncoding()
         if let present { cb.present(present) }
-        cb.commit(); if wait { cb.waitUntilCompleted() }
+        cb.commit(); if wait { cb.waitUntilCompleted(); cost = cb.gpuEndTime - cb.gpuStartTime }
     }
 
     /// One frame of a change of strap; `s` is the strap that is on its way.
@@ -209,9 +254,11 @@ final class Renderer {
 
     /// `sweep` is how far the date hand has come since the previous frame; it is drawn blurred over half
     /// that arc, as a film camera would show it: smooth, yet still plainly a hand.
-    func draw(_ m: Movement, date: Double, sweep: Double = 0, from other: Dial? = nil, to target: MTLTexture, present: CAMetalDrawable? = nil, wait: Bool = false, hands: Bool = true, sprite: Int = 0, rect: SIMD4<Float> = .zero, asLit: Bool = true) {
+    /// `run` is how many seconds the hands have come, forwards or back, since the previous frame.
+    func draw(_ m: Movement, date: Double, sweep: Double = 0, run: Double = 0, from other: Dial? = nil, to target: MTLTexture, present: CAMetalDrawable? = nil, wait: Bool = false, hands: Bool = true, sprite: Int = 0, rect: SIMD4<Float> = .zero, asLit: Bool = true) {
         guard let base = other ?? base else { return }
-        var P = Params(); P.hour = Float(m.hour); P.minute = Float(m.minute); P.seconds = Float(m.seconds); P.date = Float(date - sweep / 4); P.dateSpan = Float(sweep / 2); P.exposure = exposure
+        var P = Params(); P.hour = Float(m.hour); P.minute = Float(m.minute); P.seconds = Float(m.seconds); P.date = Float(date - sweep / 4); P.dateSpan = Float(abs(sweep) / 2); P.exposure = exposure
+        if abs(run) > 2 { P.hour -= Float(run / 480); P.minute -= Float(run / 40); P.span = SIMD4(Float(abs(run) / 240), Float(min(720, abs(run) / 20)), 0, 0) }          // hands spread out over half the frame, like the date hand
         P.hideHands = hands ? 0 : 1; P.sprite = Float(sprite); P.rect = rect; if asLit { shine(&P) }
         let cb = queue.makeCommandBuffer()!, r = MTLRenderPassDescriptor()
         r.colorAttachments[0].texture = target; r.colorAttachments[0].loadAction = .clear; r.colorAttachments[0].storeAction = .store
@@ -232,12 +279,12 @@ final class Renderer {
         return snapshot(m, size: size, rect: r, from: bake(m, samples: 256, only: r))
     }
 
-    func snapshot(_ m: Movement, size: Int, sweep: Double = 0, height: Int? = nil, hands: Bool = true, sprite: Int = 0, rect: SIMD4<Float> = .zero, from other: Dial? = nil, asLit: Bool = false) -> CGImage {
+    func snapshot(_ m: Movement, size: Int, sweep: Double = 0, run: Double = 0, height: Int? = nil, hands: Bool = true, sprite: Int = 0, rect: SIMD4<Float> = .zero, from other: Dial? = nil, asLit: Bool = false) -> CGImage {
         let h = height ?? size
         let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: size, height: h, mipmapped: false)
         t.usage = [.renderTarget, .shaderRead]; t.storageMode = .shared
         let tex = device.makeTexture(descriptor: t)!
-        draw(m, date: m.date, sweep: sweep, from: other, to: tex, wait: true, hands: hands, sprite: sprite, rect: rect, asLit: asLit)
+        draw(m, date: m.date, sweep: sweep, run: run, from: other, to: tex, wait: true, hands: hands, sprite: sprite, rect: rect, asLit: asLit)
         return Self.image(tex)
     }
 }
