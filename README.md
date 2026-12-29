@@ -5,13 +5,39 @@ A personal project: my own watch dial, rebuilt as a working clock for my Mac and
 It is made for one watch and one person. It is not a product, and it is not affiliated with
 or endorsed by any watchmaker.
 
-## What it is meant to do (in progress, not in this repo yet)
+## The Mac clock
 
-- Simulates the dial as real relief (applied numerals, faceted markers, windows, bezel) lit by
-  a virtual studio softbox, rather than drawing it flat.
-- Runs like the movement: small seconds beat eight times a second, the date hand points round
-  the outer ring and jumps across the bottom of the dial from the 15th to the 16th, and the
-  day, month and moon phase follow the calendar.
+- The dial is modelled as real relief (applied numerals, faceted markers, windows, bezel) and lit
+  by simulating a studio softbox, in Metal. Nothing is a photo, and no highlight is painted on.
+- The small seconds beat eight times a second, as a 28,800 vph movement does.
+- The date hand points round the outer ring and jumps across the foot of the dial from the 15th to
+  the 16th. Day, month and moon phase follow the calendar.
+- It sits on the desktop, above the wallpaper and below your windows. Drag it anywhere;
+  right-click for size, Open at Login and Quit.
+- Point at the watch and two buttons appear below it. One plays the *quantième à date sautante*:
+  up to 31, quickly through 1 to 10, slower and slower to 15, then the leap to 16 in a tenth of a
+  second, and back to today. The other shows, step by step, how to bring the moon phase of the real
+  watch back into step, with the exact number of presses. Right-click a button to read what it does.
+- At midnight after the 15th the hand makes the same leap. On other nights it creeps over in under
+  three hours, as the maker's manual says. The manual also gives the leap itself most of an hour;
+  the clock follows how the real watch looks instead.
+
+Build with Apple's Command Line Tools (Xcode is not needed), then open the app it reports:
+
+```bash
+app/build.sh
+```
+
+Check the time, calendar and moon logic:
+
+```bash
+app/test.sh
+```
+
+## The iPhone widget (not finished)
+
+`app/Shared/Face.swift` draws the same dial from exported pictures, which is all a phone widget can
+do. It has only been checked on a Mac so far. The widget itself still has to be built in Xcode.
 
 ## Branding
 

@@ -1,0 +1,79 @@
+import Foundation
+// Checks on the watch's behaviour. Run with app/test.sh
+var failures = 0
+func check(_ ok: Bool, _ what: String) { print(ok ? "  ok   " : "  FAIL ", what); if !ok { failures += 1 } }
+func near(_ a: Double, _ b: Double, _ e: Double) -> Bool { abs(a - b) <= e }
+var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+func at(_ y: Int, _ mo: Int, _ d: Int, _ h: Int = 0, _ mi: Int = 0, _ s: Int = 0, ns: Int = 0) -> Date {
+    cal.date(from: DateComponents(year: y, month: mo, day: d, hour: h, minute: mi, second: s))!.addingTimeInterval(Double(ns) / 1e9)
+}
+func mv(_ d: Date) -> Movement { Movement(d, calendar: cal) }
+
+print("hands")
+let a = mv(at(2025, 12, 14, 10, 9, 12))
+check(near(a.minute, 55.2, 1e-6), "10:09:12 minute hand at 55.2 degrees")
+check(near(a.hour, 304.6, 1e-6), "10:09:12 hour hand at 304.6 degrees")
+check(near(a.seconds, 72, 1e-6), "12 s on the counter is 72 degrees")
+check(near(mv(at(2026, 1, 1, 0, 0, 0)).hour, 0, 1e-9) && near(mv(at(2026, 1, 1, 12)).hour, 0, 1e-9), "midnight and noon both point at 12")
+let steps = Set((0..<1000).map { mv(at(2026, 1, 1, 3, 0, 5, ns: $0 * 1_000_000 + 500_000)).seconds })
+check(steps.count == 8, "seconds hand takes 8 steps in one second (got \(steps.count))")
+
+print("calendar")
+check(a.day == "SUN" && a.month == "DEC" && a.dayOfMonth == 14 && a.date == 126, "14 Dec 2025 is SUN DEC, pointer at 126 degrees as in the photo")
+check(Movement.dateAngle(31) == 360 && Movement.dateAngle(1) == 9, "31 sits at 12 o'clock, 1 follows it")
+check(Movement.dateAngle(16) - Movement.dateAngle(15) == 90, "15 to 16 is a 90 degree jump")
+check((1...31).allSatisfy { d in d == 15 || d == 31 || Movement.dateAngle(d + 1) - Movement.dateAngle(d) == 9 }, "every other step is 9 degrees")
+check((1...31).allSatisfy { let x = Movement.dateAngle($0); return x <= 135 || x >= 225 }, "the pointer never rests over the moon")
+let nye = mv(at(2026, 12, 31, 23, 59, 59)), ny = mv(at(2027, 1, 1))
+check(nye.month == "DEC" && ny.month == "JAN" && ny.day == "FRI" && mv(at(2027, 1, 1, 9)).date == 9, "new year rolls to FRI JAN 1")
+check(mv(at(2028, 2, 29)).dayOfMonth == 29, "29 Feb 2028 exists")
+
+print("the nightly date change")
+func hand(_ d: Int, _ h: Int, _ mi: Int, _ s: Int = 0) -> Double { mv(at(2026, 1, d, h, mi, s)).date }
+check(hand(15, 23, 59, 59) == 135 && hand(16, 0, 0) == 225, "leaps from 15 to 16 at midnight, with nothing in between")
+let usual = (0..<240).filter { let a = mv(at(2026, 1, 19, 22, 0).addingTimeInterval(Double($0) * 60)).date; return a > 252 && a < 261 }.count
+check(usual > 120 && usual < 180, "an ordinary night takes under 3 hours (\(usual) min)")
+check(near(mv(at(2026, 3, 1, 9)).date, 9, 0) && near(mv(at(2026, 2, 28, 12)).date, 333, 0), "28 Feb to 1 Mar needs no correction")
+
+print("quantième demonstration")
+for today in [342.0, 63, 135, 225, 360] {
+    let q = Quantieme(from: today, today: today); var last = q.angle(at: 0)!, forward = true, seen = Set<Int>(), t = 0.0, arrive = [Int: Double]()
+    while let a = q.angle(at: t) {
+        if a < last - 1e-9 { forward = false }
+        for d in 0...16 where abs(a - 360 - (d == 0 ? 0 : Movement.dateAngle(d))) < 1e-6 { if arrive[d] == nil { arrive[d] = t }; if a == last { seen.insert(d) } }
+        last = a; t += 0.001
+    }
+    let gaps = (2...15).map { arrive[$0]! - arrive[$0 - 1]! }
+    check(forward && seen == Set(0...16) && near((last - today + 180).truncatingRemainder(dividingBy: 360), 180, 0.1), "today at \(Int(today)): forwards only, rests on 31, 1 to 15 and 16, ends on today")
+    check(gaps[0..<9].allSatisfy { near($0, 0.13, 0.003) } && zip(gaps[8...], gaps[9...]).allSatisfy { $1 > $0 + 0.03 }, "  1 to 10 quick and even, then each day slower than the last")
+    let leaving = Array(stride(from: arrive[15]!, to: arrive[16]!, by: 0.001)).last { abs(q.angle(at: $0)! - 495) < 1e-9 }!
+    check(near(arrive[16]! - leaving, 0.1, 0.003), "  15 to 16 in \(String(format: "%.3f", arrive[16]! - leaving)) s, about \(Int(((arrive[16]! - leaving) * 120).rounded())) frames; whole show \(String(format: "%.1f", Quantieme.length)) s")
+}
+
+print("setting the watch's moon")
+func plan(_ d: Date) -> MoonSetting { MoonSetting(d, calendar: cal) }
+check(plan(at(2026, 12, 29, 17)).presses == 5 && near(plan(at(2026, 12, 29, 17)).lastFull.timeIntervalSince(at(2026, 12, 24, 1, 28)), 0, 3600), "29 Dec 2026: 5 presses after the full moon of 24 Dec")
+check(plan(at(2026, 12, 24, 20)).presses == 0 && plan(at(2026, 12, 23, 9)).presses >= 28, "full moon day needs none, the day before a full round")
+let year = (0..<730).map { at(2026, 1, 4).addingTimeInterval(Double($0) * 86400) }
+check(year.allSatisfy { plan($0).presses == plan($0.addingTimeInterval(23 * 3600)).presses }, "the answer does not change during a day")
+check(year.allSatisfy { (0...30).contains(plan($0).presses) } && zip(year, year.dropFirst()).allSatisfy { let a = plan($0).presses, b = plan($1).presses; return b == a + 1 || b == 0 }, "grows by one a day and restarts at each full moon, for two years")
+check(!MoonSetting.isSafe(at(2026, 1, 1, 22), calendar: cal) && !MoonSetting.isSafe(at(2026, 1, 1, 2, 59), calendar: cal) && MoonSetting.isSafe(at(2026, 1, 1, 3), calendar: cal) && MoonSetting.isSafe(at(2026, 1, 1, 21, 59), calendar: cal), "pushers barred 22:00 to 03:00 only")
+
+print("moon against every new and full moon of 2026 and 2027 (US Naval Observatory)")
+let usno = "2026-01-03 10:03 full|2026-01-18 19:52 new|2026-02-01 22:09 full|2026-02-17 12:01 new|2026-03-03 11:38 full|2026-03-19 01:23 new|2026-04-02 02:12 full|2026-04-17 11:52 new|2026-05-01 17:23 full|2026-05-16 20:01 new|2026-05-31 08:45 full|2026-06-15 02:54 new|2026-06-29 23:56 full|2026-07-14 09:43 new|2026-07-29 14:36 full|2026-08-12 17:37 new|2026-08-28 04:18 full|2026-09-11 03:27 new|2026-09-26 16:49 full|2026-10-10 15:50 new|2026-10-26 04:12 full|2026-11-09 07:02 new|2026-11-24 14:53 full|2026-12-09 00:52 new|2026-12-24 01:28 full|2027-01-07 20:24 new|2027-01-22 12:17 full|2027-02-06 15:56 new|2027-02-20 23:23 full|2027-03-08 09:29 new|2027-03-22 10:44 full|2027-04-06 23:51 new|2027-04-20 22:27 full|2027-05-06 10:58 new|2027-05-20 10:59 full|2027-06-04 19:40 new|2027-06-19 00:44 full|2027-07-04 03:02 new|2027-07-18 15:45 full|2027-08-02 10:05 new|2027-08-17 07:29 full|2027-08-31 17:41 new|2027-09-15 23:03 full|2027-09-30 02:36 new|2027-10-15 13:47 full|2027-10-29 13:36 new|2027-11-14 03:26 full|2027-11-28 03:24 new|2027-12-13 16:09 full|2027-12-27 20:12 new"
+var worst = 0.0, count = 0
+for e in usno.split(separator: "|") {
+    let n = e.split(whereSeparator: { "- :".contains($0) }), d = at(Int(n[0])!, Int(n[1])!, Int(n[2])!, Int(n[3])!, Int(n[4])!)
+    var x = Movement.moonPhase(d) - (n[5] == "full" ? 0.5 : 0); x -= x.rounded(); worst = max(worst, abs(x) * 180); count += 1
+}
+check(count == 50 && worst < 0.5, "\(count) events, worst error \(String(format: "%.2f", worst)) degrees on the disc")
+
+print("moon (published times, UTC)")
+func off(_ d: Date, _ target: Double) -> Double { var x = Movement.moonPhase(d) - target; x -= x.rounded(); return abs(x) * Movement.synodicMonth * 24 }
+for (n, d, t) in [("total lunar eclipse 3 Mar 2026 11:38", at(2026, 3, 3, 11, 38), 0.5), ("total solar eclipse 12 Aug 2026 17:37", at(2026, 8, 12, 17, 37), 0.0),
+                  ("total solar eclipse 8 Apr 2024 18:21", at(2024, 4, 8, 18, 21), 0.0), ("total lunar eclipse 14 Mar 2025 06:55", at(2025, 3, 14, 6, 55), 0.5)] {
+    let h = off(d, t); check(h < 6, "\(n): \(String(format: "%.1f", h)) h off")
+}
+check(near(mv(at(2026, 3, 3, 11, 38)).moon, 0, 2), "full moon stands centred in the window")
+check(mv(at(2026, 3, 10)).moon > 0 && mv(at(2026, 2, 24)).moon < 0, "waxing on the left, waning on the right")
+print(failures == 0 ? "all passed" : "\(failures) FAILED"); exit(failures == 0 ? 0 : 1)
