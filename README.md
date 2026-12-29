@@ -17,8 +17,9 @@ or endorsed by any watchmaker.
 - By default it lies on the desktop as a whole watch: lugs, crown and an alligator strap that runs
   off the top and bottom of the screen. Right-click > Style has the watch alone, or a tile as wide,
   and as round at the corners, as Apple's own desktop widgets.
-- Right-click > Strap changes what it is worn on: black, brown or navy alligator, or a steel bracelet of
-  polished and brushed links. Each has its own grain, stitching and shine, and takes the light like the rest.
+- It wears a different strap every day: black, brown or navy alligator, tan, navy or taupe calfskin, or a
+  steel bracelet of polished and brushed links. Each has its own grain, stitching and shine, and all seven come
+  round every week. Right-click > Strap picks one for the day, or for good with the daily change switched off.
 - Right-click also plays the *quantième à date sautante* as a short film. The watch lifts off the
   desktop to the middle of a blacked-out screen, a light runs round the bezel and across the dial,
   and the camera closes in as the hand goes up to 31, quickly through 1 to 10, slower

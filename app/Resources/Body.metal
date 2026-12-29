@@ -6,7 +6,7 @@ static float reachOf(texture2d<float> t) { return BODY_X * t.get_height() / t.ge
 constant float4 LUGT = float4(-.4321, .2564, -.4065, .9213), LUGB = float4(-.5675, .3990, -.2991, .9337);
 constant float LAP = 3.32;                       // beyond |y| 3.5 the strap repeats every four rows of scales
 
-/// Which strap it wears: 0 black, 1 brown, 2 navy alligator, 3 the steel bracelet.
+/// Which strap it wears: 0 black, 1 brown, 2 navy alligator, 3 the steel bracelet, 4 tan, 5 navy, 6 taupe calfskin.
 static int wears(constant Params &P) { return int(P.lean.w + .5f); }
 static float strapHalf(float t, int style) { return style == 3 ? .704f - .076f * smoothstep(1.3f, 3.5f, t) : .63 + .07 * exp(-(t - 1.3) / 1.0) * (1 - smoothstep(2.9f, 3.5f, t)); }
 static float smin(float a, float b, float k) { return -smax(-a, -b, k); }
@@ -41,7 +41,45 @@ static Skin skin(float x, float t, bool top, int style) {
 }
 
 struct Part { float z; int m; float e; float fibre; };       // m: 0 nothing, 1 scale, 2 crease, 3 thread
+/// The pebbles of a smooth hide: soft round bumps of every size, crowded together.
+static float pebble(float2 p) {
+    int2 c = int2(floor(p)); float2 f = fract(p); float top = 0;
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        uint2 k = uint2(c + int2(i, j) + 4096); float2 o = float2(hash(k), hash(k.yx + 977u)); float r = .50f + .42f * hash(k + 3111u);
+        float d = length(float2(i, j) + o - f) / r; if (d < 1) top = max(top, (1 - d * d) * (.55f + .45f * r));
+    }
+    return top;
+}
+/// One stitch of twisted thread lying at q along y, and the dark holes it dips into at either end. False where neither shows.
+static bool stitch(thread Part &s, float2 q, float pitch, float lean) {
+    const float thick = .0165f, half_ = .0315f; float2 o = q; q = float2(q.x + lean * q.y, q.y);
+    float d = length(float2(q.x, max(abs(q.y) - half_, 0.f))) - thick * mix(1.f, .80f, smoothstep(0.f, half_ + thick, abs(q.y)));
+    if (d < 0) { s.m = 3; float h = sqrt(max(0.f, 1 - pow((d + thick) / thick, 2.f))), w = sin((q.y + q.x * 1.5f) * 205.f); s.z += .0170f * h * (1 - .45f * smoothstep(.5f * half_, half_ + thick, abs(q.y))) + .0016f * w * h; s.fibre = (.80f + .20f * w) * (.40f + .60f * h) * (1 - .35f * smoothstep(.4f * half_, half_ + thick, abs(q.y))); return true; }
+    float2 k = float2(o.x, (pitch * .5f - abs(o.y)) * .55f); if (length(k) < .0118f) { s.m = 2; s.e = 0; s.fibre = 0; s.z -= .012f; return true; }
+    if (d < .012f) s.z -= .010f * (1 - d / .012f);
+    return false;
+}
+/// Clouds in the dye, and in the hide itself. They close up where the strap starts to repeat, as plain leather would show the join.
+static float3 clouds(float2 p) { return float3(vnoise(p * 2.6f + 12), vnoise(p * 11 + 80), vnoise(p * 5.5f + 30)) - .5f; }
+/// Smooth calfskin: one padded panel inside a seam that runs down both sides and across below the lugs.
+static Part calf(float2 p, int style) {
+    bool top = p.y < 0; float t = abs(p.y), w = strapHalf(t, style), x = p.x, edge = w - abs(x); Part s = { -1, 0, 0, 0 };
+    if (edge < 0 || t < 1.262f + .012f * (1 - x*x/.5f)) return s;
+    const float inset = .152f, pitch = LAP / 24; float from = top ? 1.66f : 1.72f, a = edge - inset, b = t - from - .020f * (1 - x*x/.30f), in = smin(a, b, .035f);
+    s.m = 1; s.e = 1;
+    s.z = .060f * (1 - pow(1 - saturate(edge / .060f), 2.2f)) + .014f * (1 - x*x / (w*w)) + .055f * exp(-pow((t - 1.60f) / .19f, 2.f)) - .030f * smoothstep(1.7f, 3.3f, t);
+    s.z += .016f * (1 - exp(-max(in, 0.f) / .040f)) + .020f * (1 - exp(-max(in, 0.f) / .17f)) - .011f * exp(-in * in / .0004f);
+    if (in > 0) s.z -= .0034f * exp(-in / .045f) * (.5f + .5f * cos(6.2832f * (a < b ? b : x + 5) / pitch));                  // drawn in a little by each stitch
+    float3 cloud = mix(clouds(p), clouds(p - float2(0, sign(p.y) * LAP)), smoothstep(5.6f, 6.84f, t));
+    float2 bend = p + .030f * float2(vnoise(p * 7 + 40), vnoise(p * 7 + 70)); float g = .62f * pebble(bend * float2(60, 70)) + .38f * pebble(bend.yx * float2(118, 104) + 31), fine = vnoise(p * 170 + 20);
+    s.z += (style == 5 ? .0017f : style == 4 ? .0026f : .0014f) * g + .0003f * (fine - .5f) + .0016f * cloud.z;
+    s.fibre = saturate(.24f + .46f * g + .10f * fine + .14f * cloud.x + .14f * cloud.y);      // its tone
+    if (abs(a) < .04f && b > 0) stitch(s, float2(-a, (fract(b / pitch) - .5f) * pitch), pitch, .16f);
+    else if (abs(b) < .04f && a > -.01f) { float half_ = strapHalf(from, style) - inset, step_ = 2 * half_ / 7; stitch(s, float2(b, (fract((x + half_) / step_) - .5f) * step_), step_, -.16f); }
+    return s;
+}
 static Part strap(float2 p, int style) {
+    if (style > 3) return calf(p, style);
     bool top = p.y < 0; float t = abs(p.y), w = strapHalf(t, style), x = p.x;
     Part s = { -1, 0, 0, 0 };
     float edge = w - abs(x); if (edge < 0 || t < 1.262f + .012f * (1 - x*x/.5f)) return s;
@@ -120,13 +158,16 @@ static float leatherLight(float2 p, float3 d) {
     return panel * 4.9f + strip * .9f + .05f;
 }
 /// A tall soft window on the left, which only the less polished hides are lit by: it draws the swell of each scale.
-static float window(float3 d) { float l = -d.x / max(d.z, .05f); return 3.3f * smoothstep(.10f, .56f, l) * (1 - smoothstep(1.1f, 2.2f, l)); }
+static float window(float3 d, float from) { float l = -d.x / max(d.z, .05f); return 3.3f * smoothstep(from, from + .46f, l) * (1 - smoothstep(1.1f, 2.2f, l)); }
 
 /// What sets one leather from another, in linear light, read off the maker's pictures of the straps.
 struct Hide { float3 scale, crease, fibre, yarn, twist; float sheen, rough, fill; };
 static Hide hideOf(int style) {
     if (style == 1) return { float3(.0880f, .0212f, .0172f), float3(.046f, .0120f, .0090f), float3(.36f, .115f, .088f), float3(.055f, .017f, .009f), float3(.250f, .092f, .050f), .62f, .30f, .62f };
     if (style == 2) return { float3(.0262f, .0264f, .0530f), float3(.0130f, .0130f, .0255f), float3(.150f, .150f, .220f), float3(.010f, .010f, .026f), float3(.060f, .062f, .165f), .64f, .30f, .62f };
+    if (style == 4) return { float3(.398f, .0930f, .0205f), float3(.060f, .016f, .006f), float3(0), float3(.150f, .080f, .052f), float3(.60f, .385f, .285f), .34f, .40f, .62f };
+    if (style == 5) return { float3(.0085f, .0112f, .0275f), float3(.0015f), float3(0), float3(.005f, .010f, .028f), float3(.040f, .076f, .165f), 1.05f, .17f, .62f };
+    if (style == 6) return { float3(.136f, .0860f, .0690f), float3(.026f, .016f, .013f), float3(0), float3(.130f, .100f, .098f), float3(.430f, .350f, .350f), .30f, .44f, .62f };
     return { float3(.0058f, .0056f, .0057f), float3(.004f), float3(.24f), float3(.10f), float3(.24f), 1, .30f, .20f };
 }
 
@@ -213,9 +254,10 @@ kernel void bodyTrace(texture2d<float, access::read_write> acc [[texture(0)]], t
             n = normalize(float3(clamp(gr, -2.5f, 2.5f), 1));
             float cs = n.z, fres = .04f + .96f * pow(1 - cs, 5.f);
             float rough = s.m == 1 ? H.rough : .60f, gain = s.m == 1 ? H.sheen : .45f;
-            float3 d = gloss(n, rough, g); if (d.z < .02f) d.z = .02f; float spec = fres * gain * (sunOnly ? 1.1f * lamp(d, P.sun.w) : leatherLight(p, normalize(d)) + (style ? window(normalize(d)) : 0.f));
+            float3 d = gloss(n, rough, g); if (d.z < .02f) d.z = .02f; float spec = fres * gain * (sunOnly ? 1.1f * lamp(d, P.sun.w) : leatherLight(p, normalize(d)) + (style ? window(normalize(d), style == 5 ? .20f : .10f) : 0.f));
             float3 dd = cosine(n, g); float irr = sunOnly ? .8f * max(0.f, dot(n, lampAt(P.sun.w))) : leatherLight(p, dd) * .22f + (s.m == 1 ? H.fill : .95f);
             float3 base = s.m == 1 ? H.scale : s.m == 2 ? H.crease + H.fibre * (s.fibre * s.fibre * s.fibre) : H.yarn + H.twist * s.fibre;
+            if (style > 3 && s.m == 1) base *= (.60f + .80f * s.fibre) * mix(.22f, 1.f, smoothstep(.004f, .016f, strapHalf(t, style) - abs(p.x)));      // uneven dye, and edges painted dark
             float ao = s.m == 1 ? mix(.35f, 1.f, smoothstep(0.f, .018f, s.e)) : s.m == 2 ? mix(.95f, .30f, smoothstep(-.010f, 0.f, s.e)) : 1;
             float under = smoothstep(1.405f, 1.53f, r + .02f * (1 - abs(p.x)));                      // the case hangs over the start of the strap
             float side = smoothstep(0.f, .03f, strapHalf(t, style) - abs(p.x)) * .8f + .2f; if (t < (p.y < 0 ? 1.52f : 1.70f)) side *= smoothstep(-.01f, .05f, .706f - abs(p.x));

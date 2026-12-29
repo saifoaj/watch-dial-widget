@@ -159,7 +159,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     static let margin: CGFloat = 1.46 / 1.402
 
     /// Testing aids: start the watch at another moment, and log what is actually drawn.
-    private let offset: TimeInterval, stats: Bool
+    private var offset: TimeInterval; private let stats: Bool
     private var frames = 0, lastLog = CACurrentMediaTime(), drawn = Set<String>()
     private var now: Date { Date().addingTimeInterval(offset) }
 
@@ -170,7 +170,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let tile = prefs.string(forKey: "tile").flatMap(Tile.init) ?? .strap, before = prefs.object(forKey: "size") as? CGFloat ?? 460
-        let side = before.rounded(); renderer.strap = prefs.string(forKey: "strap").flatMap(Strap.init) ?? .black
+        let side = before.rounded(); worn = Strap.day(now); renderer.strap = strapOfTheDay
         let screen = NSScreen.main!.visibleFrame
         var origin = CGPoint(x: screen.maxX - side - 24, y: screen.maxY - side - 24)
         if let s = prefs.string(forKey: "origin") { origin = NSPointFromString(s); origin.x += ((before - side) / 2).rounded(); origin.y += ((before - side) / 2).rounded() }
@@ -202,7 +202,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         if let p = option("--menu-test") { selfTest(picture: p) }
         if args.contains("--sway") { drawAnyway = true; Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { _ in let t = CACurrentMediaTime(); self.aim(SIMD2(Float(sin(t * 2)), Float(cos(t * 1.7))) * 0.13) } }
         if args.contains("--try-straps") {       // for tests: hurries through the straps twice, over and over what is still being traced
-            for i in 0..<9 { DispatchQueue.main.asyncAfter(deadline: .now() + 14 + Double(i) * 0.23) { let j = NSMenuItem(); j.title = Strap.allCases[(i + 1) % 4].rawValue; self.wear(j) } }
+            for i in 0..<13 { DispatchQueue.main.asyncAfter(deadline: .now() + 14 + Double(i) * 0.23) { let j = NSMenuItem(); j.title = Strap.allCases[(i + 1) % 7].rawValue; self.wear(j) } }
         }
         if args.contains("--play") { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.playJump() } }
     }
@@ -311,7 +311,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     @objc private func tick() {
         let m = Movement(now), time = CACurrentMediaTime(), dt = time - lastTick; lastTick = time
-        bakeIfNeeded(m); follow(sun: m)
+        if show == nil { newDay() }; bakeIfNeeded(m); follow(sun: m)
         if show == nil, !ease(dt), jump == nil, link != nil { smooth(false) }
         let gap = (m.date - shownDate).truncatingRemainder(dividingBy: 360)
         if let s = show {
@@ -392,6 +392,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         let b = NSMenuItem(title: "Style", action: nil, keyEquivalent: ""); b.submenu = NSMenu(); m.addItem(b)
         for t in Tile.allCases { let i = NSMenuItem(title: t.rawValue, action: #selector(lay(_:)), keyEquivalent: ""); i.target = self; b.submenu!.addItem(i) }
         let on = NSMenuItem(title: "Strap", action: nil, keyEquivalent: ""); on.submenu = NSMenu(); m.addItem(on)
+        let daily = NSMenuItem(title: Self.shuffleTitle, action: #selector(toggleShuffle), keyEquivalent: ""); daily.target = self; on.submenu!.addItem(daily); on.submenu!.addItem(.separator())
         for s in Strap.allCases { let i = NSMenuItem(title: s.rawValue, action: #selector(wear(_:)), keyEquivalent: ""); i.target = self; on.submenu!.addItem(i) }
         let fx = NSMenuItem(title: "Effects", action: nil, keyEquivalent: ""); fx.submenu = NSMenu(); m.addItem(fx)
         for e in Effect.allCases { let i = NSMenuItem(title: e.rawValue, action: #selector(toggle(_:)), keyEquivalent: ""); i.target = self; fx.submenu!.addItem(i) }
@@ -404,6 +405,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         for i in menu.items {
             if i.action == #selector(preset(_:)) { i.state = abs(CGFloat(i.tag) - diameter) < 1 ? .on : .off }
             i.submenu?.items.forEach { $0.state = Effect(rawValue: $0.title).map(on) ?? ($0.title == backdrop.tile.rawValue || backdrop.tile == .strap && $0.title == renderer.strap.rawValue) ? .on : .off }
+            i.submenu?.items.filter { $0.action == #selector(toggleShuffle) }.forEach { $0.state = shuffling ? .on : .off }
             if i.action == #selector(toggleLogin) { i.state = SMAppService.mainApp.status == .enabled ? .on : .off }
         }
     }
@@ -428,10 +430,29 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     @objc private func preset(_ i: NSMenuItem) { resize(to: CGFloat(i.tag)) }
     @objc private func lay(_ i: NSMenuItem) { let d = diameter; backdrop.tile = Tile(rawValue: i.title)!; resize(to: d) }
 
+    // MARK: straps
+
+    static let shuffleTitle = "A Different One Every Day"
+    private var shuffling: Bool { prefs.object(forKey: "shuffle") as? Bool ?? true }
+    /// A strap chosen by hand stays on: until midnight while they change daily, otherwise for good.
+    private var strapOfTheDay: Strap {
+        let chosen = prefs.string(forKey: "strap").flatMap(Strap.init), today = Strap.day(now)
+        return shuffling ? (prefs.object(forKey: "strapDay") as? Int == today ? chosen : nil) ?? Strap.of(day: today) : chosen ?? .black
+    }
+    private var worn = 0
+    private func newDay() { let d = Strap.day(now); if d != worn { worn = d; put(strapOfTheDay) } }
+    private func put(_ s: Strap) {
+        guard s != renderer.strap else { return }
+        renderer.strap = s; renderer.sunBody = nil; lit = 0; if !sunKey.isEmpty { sunKey += "?" }          // its low sun is out of date
+        dress()
+    }
     /// Changes the strap, putting it on if the watch was without one.
     @objc private func wear(_ i: NSMenuItem) {
-        renderer.strap = Strap(rawValue: i.title)!; prefs.set(i.title, forKey: "strap"); renderer.sunBody = nil; lit = 0; if !sunKey.isEmpty { sunKey += "?" }          // its low sun is out of date
+        prefs.set(i.title, forKey: "strap"); prefs.set(Strap.day(now), forKey: "strapDay"); put(Strap(rawValue: i.title)!)
         let d = diameter; backdrop.tile = .strap; resize(to: d)
+    }
+    @objc private func toggleShuffle() {
+        if shuffling { prefs.set(renderer.strap.rawValue, forKey: "strap") }; prefs.set(!shuffling, forKey: "shuffle"); prefs.removeObject(forKey: "strapDay"); put(strapOfTheDay)
     }
 
     /// Grows about the watch's centre, but never off the edge of the screen.
@@ -444,7 +465,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     /// Works the real menu controls and reports what the window did. Restores the owner's settings.
     func selfTest(picture: String) {
-        let keep = (prefs.object(forKey: "size"), prefs.object(forKey: "origin"), window.frame, prefs.object(forKey: "tile"), prefs.object(forKey: "strap")); var bad = 0
+        let keep = (prefs.object(forKey: "size"), prefs.object(forKey: "origin"), window.frame, prefs.object(forKey: "tile"), ["strap", "strapDay", "shuffle"].map { ($0, prefs.object(forKey: $0)) }); var bad = 0
         func check(_ ok: Bool, _ s: String) { print(ok ? "  ok   " : "  FAIL ", s); if !ok { bad += 1 } }
         let menu = view.menu!; menuNeedsUpdate(menu); let v = window.screen!.visibleFrame.insetBy(dx: -1, dy: -1)
         for d in [120.0, 342, 500, slider.maxValue] {
@@ -480,13 +501,23 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         for p in [CGPoint(x: full.minX, y: full.minY), CGPoint(x: full.maxX - 356, y: full.maxY - 356), CGPoint(x: 600, y: 300)] { window.setFrameOrigin(p); held = held && holds() }
         check(held, "the strap stays centred under the watch and reaches both edges of the screen, in the corners too"); resize(to: 600); check(holds(), "and when the size changes")
         choices.performActionForItem(at: choices.items.firstIndex { $0.title == Tile.none.rawValue }!); check(strap == nil && window.childWindows?.isEmpty != false, "Watch Only takes the strap off")
-        let straps = menu.items.first { $0.title == "Strap" }!.submenu!; menuNeedsUpdate(menu)
-        check(straps.items.map(\.title) == Strap.allCases.map(\.rawValue) && straps.items.allSatisfy { $0.state == .off }, "the strap menu offers \(straps.items.map(\.title).joined(separator: ", ")), none ticked while there is no strap")
-        for (n, s) in Strap.allCases.enumerated() {
-            let was = window.frame; straps.performActionForItem(at: n); menuNeedsUpdate(menu)
-            check(holds() && strap?.worn == s && renderer.strap == s && prefs.string(forKey: "strap") == s.rawValue && straps.items.filter { $0.state == .on }.map(\.title) == [s.rawValue] && choices.items.filter { $0.state == .on }.map(\.title) == [Tile.strap.rawValue]
+        let straps = menu.items.first { $0.title == "Strap" }!.submenu!, offered = straps.items.filter { $0.action == #selector(wear(_:)) }
+        prefs.set(true, forKey: "shuffle"); prefs.removeObject(forKey: "strapDay"); menuNeedsUpdate(menu)
+        check(offered.map(\.title) == Strap.allCases.map(\.rawValue) && offered.allSatisfy { $0.state == .off }, "the strap menu offers \(offered.map(\.title).joined(separator: ", ")), none ticked while there is no strap")
+        for s in Strap.allCases {
+            let was = window.frame; straps.performActionForItem(at: straps.indexOfItem(withTitle: s.rawValue)); menuNeedsUpdate(menu)
+            check(holds() && strap?.worn == s && renderer.strap == s && prefs.string(forKey: "strap") == s.rawValue && offered.filter { $0.state == .on }.map(\.title) == [s.rawValue] && choices.items.filter { $0.state == .on }.map(\.title) == [Tile.strap.rawValue]
                   && abs(window.frame.midX - was.midX) <= 1 && abs(window.frame.midY - was.midY) <= 1, "\(s.rawValue): on the watch, remembered, ticked, and the watch stays put")
         }
+        let daily = straps.indexOfItem(withTitle: Self.shuffleTitle), today = Strap.day(now)
+        check(straps.items[0].title == Self.shuffleTitle && straps.items[daily].state == .on, "a different one every day is on, at the top of the menu")
+        // picked by hand, then two midnights
+        let picked = Strap.allCases.first { $0 != Strap.of(day: today) && $0 != Strap.of(day: today + 1) }!; straps.performActionForItem(at: straps.indexOfItem(withTitle: picked.rawValue)); newDay()
+        let kept0 = renderer.strap; offset += 86400; newDay(); let next = renderer.strap; offset += 86400; newDay(); let after = renderer.strap; offset -= 2 * 86400
+        check(kept0 == picked && next == Strap.of(day: today + 1) && after == Strap.of(day: today + 2) && next != after && strap?.worn == after, "one picked by hand stays for the day, then \(next.rawValue), then \(after.rawValue)")
+        newDay(); straps.performActionForItem(at: straps.indexOfItem(withTitle: picked.rawValue)); straps.performActionForItem(at: daily); menuNeedsUpdate(menu); offset += 86400; newDay()
+        check(straps.items[daily].state == .off && renderer.strap == picked, "switched off, the \(picked.rawValue) stays on for good"); offset -= 86400; newDay()
+        straps.performActionForItem(at: daily); menuNeedsUpdate(menu); check(straps.items[daily].state == .on && renderer.strap == Strap.of(day: today), "switched back on, it wears today's: \(renderer.strap.rawValue)")
         resize(to: 342); let still = window.frame, wanted = CGPoint(x: still.midX - full.minX, y: full.maxY - still.midY)
         menu.performActionForItem(at: 0); let a = show?.film.scene(at: 0)
         check(show != nil && stage?.frame == full && a.map { abs($0.x - wanted.x) < 0.01 && abs($0.y - wanted.y) < 0.01 && abs($0.unit * 2.804 - 342) < 1 } == true, "the first starts the show, from exactly where the watch is")
@@ -505,7 +536,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
         let box = slider.superview!, rep = box.bitmapImageRepForCachingDisplay(in: box.bounds)!
         box.cacheDisplay(in: box.bounds, to: rep); try? rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: picture))
-        window.setFrame(keep.2, display: false); prefs.set(keep.0, forKey: "size"); prefs.set(keep.1, forKey: "origin"); prefs.set(keep.3, forKey: "tile"); prefs.set(keep.4, forKey: "strap"); prefs.synchronize()
+        window.setFrame(keep.2, display: false); prefs.set(keep.0, forKey: "size"); prefs.set(keep.1, forKey: "origin"); prefs.set(keep.3, forKey: "tile"); keep.4.forEach { prefs.set($0.1, forKey: $0.0) }; prefs.synchronize()
         print(bad == 0 ? "all passed" : "\(bad) FAILED"); exit(bad == 0 ? 0 : 1)
     }
 

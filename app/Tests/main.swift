@@ -122,6 +122,19 @@ check(year.allSatisfy { plan($0).presses == plan($0.addingTimeInterval(23 * 3600
 check(year.allSatisfy { (0...30).contains(plan($0).presses) } && zip(year, year.dropFirst()).allSatisfy { let a = plan($0).presses, b = plan($1).presses; return b == a + 1 || b == 0 }, "grows by one a day and restarts at each full moon, for two years")
 check(!MoonSetting.isSafe(at(2026, 1, 1, 22), calendar: cal) && !MoonSetting.isSafe(at(2026, 1, 1, 2, 59), calendar: cal) && MoonSetting.isSafe(at(2026, 1, 1, 3), calendar: cal) && MoonSetting.isSafe(at(2026, 1, 1, 21, 59), calendar: cal), "pushers barred 22:00 to 03:00 only")
 
+print("a different strap every day")
+let days = (0..<2100).map { Strap.day(at(2026, 1, 1)) + $0 }, worn = days.map(Strap.of)
+check(zip(worn, worn.dropFirst()).allSatisfy { $0 != $1 }, "never the same two days running, over \(days.count) days")
+let first = days.firstIndex { $0 % Strap.allCases.count == 0 }!, weeks = stride(from: first, to: days.count - 7, by: 7).map { Array(worn[$0..<$0 + 7]) }
+check(weeks.allSatisfy { Set($0).count == Strap.allCases.count }, "all \(Strap.allCases.count) straps come round every week, for \(weeks.count) weeks")
+check(Set(weeks.map { $0.map(\.rawValue) }).count > weeks.count * 9 / 10, "in a new order nearly every week")
+check(days.map(Strap.of) == worn && Set(Strap.allCases.map(\.index)).count == Strap.allCases.count, "the same answer every time it is asked")
+for z in ["Asia/Dubai", "Europe/London", "America/New_York"] {
+    let zone = TimeZone(identifier: z)!; var c = Calendar(identifier: .gregorian); c.timeZone = zone; var day = c.date(from: DateComponents(year: 2026, month: 1, day: 1))!, ok = true
+    for _ in 0..<800 { let n = c.date(byAdding: .day, value: 1, to: day)!; ok = ok && Strap.day(n, in: zone) == Strap.day(day, in: zone) + 1 && Strap.day(n.addingTimeInterval(-1), in: zone) == Strap.day(day, in: zone); day = n }
+    check(ok, "\(z): changes exactly at midnight on 800 days running, clock changes included")
+}
+
 print("moon against every new and full moon of 2026 and 2027 (US Naval Observatory)")
 let usno = "2026-01-03 10:03 full|2026-01-18 19:52 new|2026-02-01 22:09 full|2026-02-17 12:01 new|2026-03-03 11:38 full|2026-03-19 01:23 new|2026-04-02 02:12 full|2026-04-17 11:52 new|2026-05-01 17:23 full|2026-05-16 20:01 new|2026-05-31 08:45 full|2026-06-15 02:54 new|2026-06-29 23:56 full|2026-07-14 09:43 new|2026-07-29 14:36 full|2026-08-12 17:37 new|2026-08-28 04:18 full|2026-09-11 03:27 new|2026-09-26 16:49 full|2026-10-10 15:50 new|2026-10-26 04:12 full|2026-11-09 07:02 new|2026-11-24 14:53 full|2026-12-09 00:52 new|2026-12-24 01:28 full|2027-01-07 20:24 new|2027-01-22 12:17 full|2027-02-06 15:56 new|2027-02-20 23:23 full|2027-03-08 09:29 new|2027-03-22 10:44 full|2027-04-06 23:51 new|2027-04-20 22:27 full|2027-05-06 10:58 new|2027-05-20 10:59 full|2027-06-04 19:40 new|2027-06-19 00:44 full|2027-07-04 03:02 new|2027-07-18 15:45 full|2027-08-02 10:05 new|2027-08-17 07:29 full|2027-08-31 17:41 new|2027-09-15 23:03 full|2027-09-30 02:36 new|2027-10-15 13:47 full|2027-10-29 13:36 new|2027-11-14 03:26 full|2027-11-28 03:24 new|2027-12-13 16:09 full|2027-12-27 20:12 new"
 var worst = 0.0, count = 0

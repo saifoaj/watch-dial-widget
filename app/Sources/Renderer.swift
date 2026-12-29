@@ -11,12 +11,6 @@ struct Params {
     var ambient = SIMD4<Float>(1, 1, 1, 0), sun = SIMD4<Float>(0, 0, 0, 1), lean = SIMD4<Float>(repeating: 0)
 }
 
-/// What the watch is worn on. The order is the shader's.
-enum Strap: String, CaseIterable {
-    case black = "Black Alligator", brown = "Brown Alligator", navy = "Navy Blue Alligator", steel = "Steel Bracelet"
-    var index: Float { Float(Self.allCases.firstIndex(of: self)!) }
-}
-
 /// The lit dial, and which way its polished parts face.
 struct Dial { let light: MTLTexture, facets: MTLTexture }
 
