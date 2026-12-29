@@ -36,6 +36,7 @@ enum Tile: String, CaseIterable {
 final class StrapWindow: NSWindow {
     private let view = ClockView(frame: .zero), renderer: Renderer
     private var body: MTLTexture?, rect = SIMD4<Float>()
+    private(set) var worn: Strap?
     init(renderer: Renderer) {
         self.renderer = renderer
         super.init(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
@@ -48,7 +49,7 @@ final class StrapWindow: NSWindow {
         setFrame(NSRect(x: ((middle.x - w / 2) * k).rounded() / k, y: ((middle.y - h / 2) * k).rounded() / k, width: w, height: h), display: false)
         view.metal.contentsScale = k; view.metal.drawableSize = CGSize(width: w * k, height: h * k)
         let wide = min(2400, max(500, Int(3.5 * unit * k)))
-        if body?.width != wide { body = renderer.bakeBody(width: wide) }
+        if body?.width != wide || worn != renderer.strap { body = renderer.bakeBody(width: wide); worn = renderer.strap }
         rect = SIMD4(Float((frame.midX - middle.x) / unit), Float((middle.y - frame.midY) / unit), Float(w / 2 / unit), Float(h / 2 / unit)); paint()
     }
     func paint() { if let body, let d = view.metal.nextDrawable() { renderer.drawBody(body, to: d.texture, present: d, rect: rect) } }
@@ -169,7 +170,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let tile = prefs.string(forKey: "tile").flatMap(Tile.init) ?? .strap, before = prefs.object(forKey: "size") as? CGFloat ?? 460
-        let side = before.rounded()
+        let side = before.rounded(); renderer.strap = prefs.string(forKey: "strap").flatMap(Strap.init) ?? .black
         let screen = NSScreen.main!.visibleFrame
         var origin = CGPoint(x: screen.maxX - side - 24, y: screen.maxY - side - 24)
         if let s = prefs.string(forKey: "origin") { origin = NSPointFromString(s); origin.x += ((before - side) / 2).rounded(); origin.y += ((before - side) / 2).rounded() }
@@ -200,6 +201,9 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         beat(); clock.resume(); tick()
         if let p = option("--menu-test") { selfTest(picture: p) }
         if args.contains("--sway") { drawAnyway = true; Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { _ in let t = CACurrentMediaTime(); self.aim(SIMD2(Float(sin(t * 2)), Float(cos(t * 1.7))) * 0.13) } }
+        if args.contains("--try-straps") {       // for tests: hurries through the straps twice, over and over what is still being traced
+            for i in 0..<9 { DispatchQueue.main.asyncAfter(deadline: .now() + 14 + Double(i) * 0.23) { let j = NSMenuItem(); j.title = Strap.allCases[(i + 1) % 4].rawValue; self.wear(j) } }
+        }
         if args.contains("--play") { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.playJump() } }
     }
 
@@ -262,14 +266,14 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             if place?.zone != zone.identifier { place = (zone.identifier, Daylight.place(zone: zone, list: Self.cities, at: now)) }
             let s = Daylight.sun(at: now, place!.at); l = Daylight(height: s.height, rising: s.rising)
         }
-        let key = l.sunny ? "\(l.side)/\(baked)" : ""
+        let key = l.sunny ? "\(l.side)/\(baked)/\(renderer.strap)" : ""
         if key != sunKey, baking || (baked.isEmpty && !key.isEmpty) { lit = 0 }      // the dial comes first: look again on the next beat
         if key != sunKey, !baking {
             if key.isEmpty { sunKey = ""; renderer.sunDial = nil; renderer.sunBody = nil } else if !baked.isEmpty {
-                baking = true
+                baking = true; let dial = sunKey.hasPrefix("\(l.side)/\(baked)/") ? renderer.sunDial : nil, worn = renderer.strap          // a change of strap alone leaves the dial as it is
                 bakery.async { [self] in
-                    let d = renderer.bakeSun(m, side: l.side, samples: 384), b = renderer.bakeBody(sunFrom: l.side)
-                    DispatchQueue.main.async { self.renderer.sunDial = d; self.renderer.sunBody = b; self.sunKey = key; self.baking = false; self.strap?.paint() }
+                    let d = dial ?? renderer.bakeSun(m, side: l.side, samples: 384), b = renderer.bakeBody(sunFrom: l.side, strap: worn)
+                    DispatchQueue.main.async { self.renderer.sunDial = d; self.renderer.sunBody = worn == self.renderer.strap ? b : nil; self.sunKey = key; self.lit = 0; self.baking = false; self.strap?.paint() }
                 }
             }
         }
@@ -347,7 +351,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         let t = CACurrentMediaTime()
         if t - lastLog >= 2 {
             print(String(format: "%.1f frames/s, %d positions, %@ %@ %d, date hand %.1f, on screen %@", Double(frames) / (t - lastLog), drawn.count, m.day, m.month, m.dayOfMonth, shownDate, window.isVisible ? "yes" : "no"))
-            print(String(format: "  light: ambient %.2f %.2f %.2f, sun %.2f from the %@, night %.2f, low sun %@", renderer.light.ambient.x, renderer.light.ambient.y, renderer.light.ambient.z, renderer.light.sun.x, renderer.light.side < 0 ? "left" : "right", renderer.light.night, renderer.sunDial != nil && renderer.sunBody != nil ? "traced" : renderer.light.sunny ? "MISSING" : "not needed"))
+            print(String(format: "  light: ambient %.2f %.2f %.2f, sun %.2f from the %@, night %.2f, low sun %@, %@", renderer.light.ambient.x, renderer.light.ambient.y, renderer.light.ambient.z, renderer.light.sun.x, renderer.light.side < 0 ? "left" : "right", renderer.light.night, renderer.sunDial != nil && renderer.sunBody != nil ? "traced" : renderer.light.sunny ? "MISSING" : "not needed", renderer.strap.rawValue + (strap?.worn == renderer.strap ? "" : " NOT WORN")))
             frames = 0; drawn = []; lastLog = t
         }
         fflush(stdout)
@@ -387,6 +391,8 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         m.addItem(.separator())
         let b = NSMenuItem(title: "Style", action: nil, keyEquivalent: ""); b.submenu = NSMenu(); m.addItem(b)
         for t in Tile.allCases { let i = NSMenuItem(title: t.rawValue, action: #selector(lay(_:)), keyEquivalent: ""); i.target = self; b.submenu!.addItem(i) }
+        let on = NSMenuItem(title: "Strap", action: nil, keyEquivalent: ""); on.submenu = NSMenu(); m.addItem(on)
+        for s in Strap.allCases { let i = NSMenuItem(title: s.rawValue, action: #selector(wear(_:)), keyEquivalent: ""); i.target = self; on.submenu!.addItem(i) }
         let fx = NSMenuItem(title: "Effects", action: nil, keyEquivalent: ""); fx.submenu = NSMenu(); m.addItem(fx)
         for e in Effect.allCases { let i = NSMenuItem(title: e.rawValue, action: #selector(toggle(_:)), keyEquivalent: ""); i.target = self; fx.submenu!.addItem(i) }
         let l = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: ""); l.target = self; m.addItem(l)
@@ -397,7 +403,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         slider.maxValue = Double(largest); showSize()
         for i in menu.items {
             if i.action == #selector(preset(_:)) { i.state = abs(CGFloat(i.tag) - diameter) < 1 ? .on : .off }
-            i.submenu?.items.forEach { $0.state = Effect(rawValue: $0.title).map(on) ?? ($0.title == backdrop.tile.rawValue) ? .on : .off }
+            i.submenu?.items.forEach { $0.state = Effect(rawValue: $0.title).map(on) ?? ($0.title == backdrop.tile.rawValue || backdrop.tile == .strap && $0.title == renderer.strap.rawValue) ? .on : .off }
             if i.action == #selector(toggleLogin) { i.state = SMAppService.mainApp.status == .enabled ? .on : .off }
         }
     }
@@ -422,6 +428,12 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     @objc private func preset(_ i: NSMenuItem) { resize(to: CGFloat(i.tag)) }
     @objc private func lay(_ i: NSMenuItem) { let d = diameter; backdrop.tile = Tile(rawValue: i.title)!; resize(to: d) }
 
+    /// Changes the strap, putting it on if the watch was without one.
+    @objc private func wear(_ i: NSMenuItem) {
+        renderer.strap = Strap(rawValue: i.title)!; prefs.set(i.title, forKey: "strap"); renderer.sunBody = nil; lit = 0; if !sunKey.isEmpty { sunKey += "?" }          // its low sun is out of date
+        let d = diameter; backdrop.tile = .strap; resize(to: d)
+    }
+
     /// Grows about the watch's centre, but never off the edge of the screen.
     private func resize(to d: CGFloat) {
         let side = (min(d, largest) * scale(backdrop.tile)).rounded(), f = window.frame, v = (window.screen ?? NSScreen.main!).visibleFrame
@@ -432,7 +444,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     /// Works the real menu controls and reports what the window did. Restores the owner's settings.
     func selfTest(picture: String) {
-        let keep = (prefs.object(forKey: "size"), prefs.object(forKey: "origin"), window.frame, prefs.object(forKey: "tile")); var bad = 0
+        let keep = (prefs.object(forKey: "size"), prefs.object(forKey: "origin"), window.frame, prefs.object(forKey: "tile"), prefs.object(forKey: "strap")); var bad = 0
         func check(_ ok: Bool, _ s: String) { print(ok ? "  ok   " : "  FAIL ", s); if !ok { bad += 1 } }
         let menu = view.menu!; menuNeedsUpdate(menu); let v = window.screen!.visibleFrame.insetBy(dx: -1, dy: -1)
         for d in [120.0, 342, 500, slider.maxValue] {
@@ -468,6 +480,13 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         for p in [CGPoint(x: full.minX, y: full.minY), CGPoint(x: full.maxX - 356, y: full.maxY - 356), CGPoint(x: 600, y: 300)] { window.setFrameOrigin(p); held = held && holds() }
         check(held, "the strap stays centred under the watch and reaches both edges of the screen, in the corners too"); resize(to: 600); check(holds(), "and when the size changes")
         choices.performActionForItem(at: choices.items.firstIndex { $0.title == Tile.none.rawValue }!); check(strap == nil && window.childWindows?.isEmpty != false, "Watch Only takes the strap off")
+        let straps = menu.items.first { $0.title == "Strap" }!.submenu!; menuNeedsUpdate(menu)
+        check(straps.items.map(\.title) == Strap.allCases.map(\.rawValue) && straps.items.allSatisfy { $0.state == .off }, "the strap menu offers \(straps.items.map(\.title).joined(separator: ", ")), none ticked while there is no strap")
+        for (n, s) in Strap.allCases.enumerated() {
+            let was = window.frame; straps.performActionForItem(at: n); menuNeedsUpdate(menu)
+            check(holds() && strap?.worn == s && renderer.strap == s && prefs.string(forKey: "strap") == s.rawValue && straps.items.filter { $0.state == .on }.map(\.title) == [s.rawValue] && choices.items.filter { $0.state == .on }.map(\.title) == [Tile.strap.rawValue]
+                  && abs(window.frame.midX - was.midX) <= 1 && abs(window.frame.midY - was.midY) <= 1, "\(s.rawValue): on the watch, remembered, ticked, and the watch stays put")
+        }
         resize(to: 342); let still = window.frame, wanted = CGPoint(x: still.midX - full.minX, y: full.maxY - still.midY)
         menu.performActionForItem(at: 0); let a = show?.film.scene(at: 0)
         check(show != nil && stage?.frame == full && a.map { abs($0.x - wanted.x) < 0.01 && abs($0.y - wanted.y) < 0.01 && abs($0.unit * 2.804 - 342) < 1 } == true, "the first starts the show, from exactly where the watch is")
@@ -486,7 +505,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
         let box = slider.superview!, rep = box.bitmapImageRepForCachingDisplay(in: box.bounds)!
         box.cacheDisplay(in: box.bounds, to: rep); try? rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: picture))
-        window.setFrame(keep.2, display: false); prefs.set(keep.0, forKey: "size"); prefs.set(keep.1, forKey: "origin"); prefs.set(keep.3, forKey: "tile"); prefs.synchronize()
+        window.setFrame(keep.2, display: false); prefs.set(keep.0, forKey: "size"); prefs.set(keep.1, forKey: "origin"); prefs.set(keep.3, forKey: "tile"); prefs.set(keep.4, forKey: "strap"); prefs.synchronize()
         print(bad == 0 ? "all passed" : "\(bad) FAILED"); exit(bad == 0 ? 0 : 1)
     }
 

@@ -32,19 +32,22 @@ if let out = option("--snapshot") {
 }
 if let out = option("--body") {
     // the whole watch with its strap, `--size` pixels to a dial unit, `--reach` units up and down
-    let r = try Renderer(resources: resources, signature: signature), m = Movement(instant ?? Date()), u = Double(option("--size") ?? "") ?? 185.5, reach = Double(option("--reach") ?? "") ?? 3.2
+    let r = try Renderer(resources: resources, signature: signature), m = Movement(instant ?? Date()); wear(r); let u = Double(option("--size") ?? "") ?? 185.5, reach = Double(option("--reach") ?? "") ?? 3.2
     let t0 = Date(), b = r.bakeBody(samples: 64); print(String(format: "strap %.2f s", Date().timeIntervalSince(t0))); r.use(r.bake(m, samples: 128)); light(r, m, samples: 256)
     let w = Int(3.5 * u), h = Int(2 * reach * u), side = Int(2.92 * u), strap = r.bodyPicture(b, width: w, height: h, rect: SIMD4(0, 0, 1.75, Float(reach)), asLit: true), face = r.snapshot(m, size: side, asLit: true)
     let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     c.draw(strap, in: CGRect(x: 0, y: 0, width: w, height: h)); c.draw(face, in: CGRect(x: (w - side) / 2, y: (h - side) / 2, width: side, height: side)); writePNG(c.makeImage()!, out); exit(0)
 }
+/// `--strap black`, `brown`, `navy` or `steel`
+func wear(_ r: Renderer) { if let n = option("--strap")?.lowercased(), let s = Strap.allCases.first(where: { $0.rawValue.lowercased().hasPrefix(n) }) { r.strap = s } }
+
 if let out = option("--track") {
     let m = Movement(instant ?? Date()), t0 = Date(), t = Soundtrack(show: Show(demo: Quantieme(from: m.date, today: m.date), x: 1200, y: 400, unit: 120, width: 1512, height: 982, strap: true), beat: 0.05, pan: 0.5)
     print(String(format: "sound worked out in %.0f ms", Date().timeIntervalSince(t0) * 1000)); try t.wav.write(to: URL(fileURLWithPath: out)); exit(0)
 }
 if let dir = option("--show") {
     // the show at the size of a 1512 x 982 point screen: frames at `--at 0.5,1.2`, and what every frame costs to draw
-    let r = try Renderer(resources: resources, signature: signature); var m = Movement(instant ?? Date()); r.use(r.bake(m, samples: 128)); light(r, m, samples: 128); let t0 = Date(), body = r.bakeBody(), fine = r.bakeCloseUp()
+    let r = try Renderer(resources: resources, signature: signature); wear(r); var m = Movement(instant ?? Date()); r.use(r.bake(m, samples: 128)); light(r, m, samples: 128); let t0 = Date(), body = r.bakeBody(), fine = r.bakeCloseUp()
     print(String(format: "strap, both sizes: %.2f s", Date().timeIntervalSince(t0)))
     let show = Show(demo: Quantieme(from: m.date, today: m.date), x: 186, y: 221, unit: 310 / 2.804, width: 1512, height: 982, strap: !args.contains("--bare"), leanX: Double(r.lean.x), leanY: Double(r.lean.y)), wanted = (option("--at") ?? "").split(separator: ",").compactMap { Double($0) }
     var costs = [(Double, Double)](), last = m.date, i = 0, k = 0; let start = m.seconds

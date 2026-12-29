@@ -18,6 +18,10 @@ static float3 bodyLight(float2 p, float px, float4 b, texture2d<float> sun, cons
     if (length_squared(P.lean.xy) > 0 && abs(p.y) < 1.72f && lugSide(p, u, v, rim) < -.004f) {
         float s = sign(p.y) * P.lean.y * 1.5f + sign(p.x) * P.lean.x * .8f, to = saturate(v + s);
         c = max(c + (lugLight(p, u, to, rim) - lugLight(p, u, v, rim)) * smoothstep(1.405f, 1.44f, length(p)) * room * (1 + .6f * s), .01f);
+    } else if (length_squared(P.lean.xy) > 0 && wears(P) == 3 && length(p) > 1.402f) {              // steel links too, on their open faces
+        Steel k = steel(p); float open = k.kind ? smoothstep(0.f, max(px, .004f), k.face) : 0;
+        if (open > 0) { float3 up = float3(0, 0, 1), from = normalize(float3(-P.lean.xy * 1.3f, 1)); float d = steelGlow(k, from) - steelGlow(k, up), e = P.sun.x > 0 ? steelSun(k, from, P.sun.w) - steelSun(k, up, P.sun.w) : 0;
+            c = max(c + (d * room + min(e, 3.f) * P.sun.rgb) * open, .01f); }
     }
     return c;
 }
