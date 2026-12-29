@@ -26,7 +26,7 @@ final class Renderer {
     let device = MTLCreateSystemDefaultDevice()!
     private let queue: MTLCommandQueue, bakeQueue: MTLCommandQueue
     private let build, trace, resolve, bodyRelief, bodyTrace, facets: MTLComputePipelineState
-    private let quad, bodyQuad, stageQuad, sparks: MTLRenderPipelineState
+    private let quad, bodyQuad, swapQuad, stageQuad, sparks: MTLRenderPipelineState
     private let art: Artwork, applied: MTLTexture, table: MTLBuffer
     private let reliefSize: Int, bakeSize: Int
     private(set) var base: Dial?
@@ -58,7 +58,7 @@ final class Renderer {
             if adds { c.isBlendingEnabled = true; c.sourceRGBBlendFactor = .one; c.destinationRGBBlendFactor = .one; c.sourceAlphaBlendFactor = .zero; c.destinationAlphaBlendFactor = .one }
             return try dev.makeRenderPipelineState(descriptor: d)
         }
-        quad = try q("quadF"); bodyQuad = try q("bodyF"); stageQuad = try q("stageF"); sparks = try q("sparkF", vertex: "sparkV", adds: true)
+        quad = try q("quadF"); bodyQuad = try q("bodyF"); swapQuad = try q("swapF"); stageQuad = try q("stageF"); sparks = try q("sparkF", vertex: "sparkV", adds: true)
         art = Artwork(n: reliefSize, signature: signature)
         applied = Self.texture(device, .r32Float, reliefSize, .shaderRead, .shared)
         let sd = art.appliedDistance()
@@ -119,14 +119,22 @@ final class Renderer {
         if sunDial != nil { P.sun = SIMD4(light.sun * day, light.side) }
     }
 
+    enum Piece: Float { case whole = 0, casing, strap }
+    /// What a change of strap is drawn from, the low sun's share of each last.
+    struct Pieces { var whole, strap, casing: MTLTexture; var wholeSun, strapSun, casingSun: MTLTexture? }
+    func pieces(width: Int, strap s: Strap, sunFrom side: Float?, casing: (MTLTexture, MTLTexture?)? = nil) -> Pieces {
+        let c = casing ?? (bakeBody(width: width, tall: 1, strap: s, piece: .casing), side.map { bakeBody(width: width, tall: 1, sunFrom: $0, strap: s, piece: .casing) })
+        return Pieces(whole: bakeBody(width: width, strap: s), strap: bakeBody(width: width, strap: s, piece: .strap), casing: c.0,
+                      wholeSun: side.map { bakeBody(width: width, sunFrom: $0, strap: s) }, strapSun: side.map { bakeBody(width: width, sunFrom: $0, strap: s, piece: .strap) }, casingSun: c.1)
+    }
     /// Lugs, crown and strap, lit once. `width` pixels span 3.5 dial units; `tall` is height over width, and from 4 up the strap can be repeated beyond.
-    func bakeBody(width: Int = 1400, tall: Double = 4, samples: Int = 64, sunFrom side: Float? = nil, strap worn: Strap? = nil) -> MTLTexture {
+    func bakeBody(width: Int = 1400, tall: Double = 4, samples: Int = 64, sunFrom side: Float? = nil, strap worn: Strap? = nil, piece: Piece = .whole) -> MTLTexture {
         let h = Int(Double(width) * tall), acc = Self.texture(device, .rgba32Float, width, [.shaderRead, .shaderWrite, .renderTarget], .private, height: h)
         let out = Self.texture(device, .rgba8Unorm_srgb, width, [.shaderRead, .shaderWrite, .renderTarget], .private, mips: true, height: h)
         var cb = bakeQueue.makeCommandBuffer()!; let r = MTLRenderPassDescriptor(); r.colorAttachments[0].texture = acc; r.colorAttachments[0].loadAction = .clear; r.colorAttachments[0].storeAction = .store
         r.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0); cb.makeRenderCommandEncoder(descriptor: r)!.endEncoding(); cb.commit()
         let fine = width * 3 / 2, high = h * 3 / 2, Z = Self.texture(device, .r32Float, fine, [.shaderRead, .shaderWrite], .private, height: high), K = Self.texture(device, .rgba8Unorm, fine, [.shaderRead, .shaderWrite], .private, height: high)
-        var P = Params(); P.spp = 4; P.lean.w = (worn ?? strap).index; if let side { P.sun.w = side; P.lean.z = 1 }; let frames = max(1, samples / 4)
+        var P = Params(); P.spp = 4; P.sprite = piece.rawValue; P.lean.w = (worn ?? strap).index; if let side { P.sun.w = side; P.lean.z = 1 }; let frames = max(1, samples / 4)
         cb = bakeQueue.makeCommandBuffer()!; run(cb, bodyRelief, fine, [Z, K], P, height: high); cb.commit()
         for f in 1...frames { cb = bakeQueue.makeCommandBuffer()!; P.frame = UInt32(f); run(cb, bodyTrace, width, [acc, Z, K], P, height: h); cb.commit(); cb.waitUntilCompleted() }
         cb = bakeQueue.makeCommandBuffer()!; P.frame = UInt32(frames); run(cb, resolve, width, [acc, out], P, height: h)
@@ -146,6 +154,21 @@ final class Renderer {
         e.setFragmentBytes(&P, length: MemoryLayout<Params>.stride, index: 0); e.setFragmentTexture(body, index: 1); e.setFragmentTexture(sunBody ?? dark, index: 3); e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4); e.endEncoding()
         if let present { cb.present(present) }
         cb.commit(); if wait { cb.waitUntilCompleted() }
+    }
+
+    /// One frame of a change of strap; `s` is the strap that is on its way.
+    func drawSwap(_ x: Pieces, _ s: Strap, _ at: StrapChange.Moment, to tex: MTLTexture, present: CAMetalDrawable? = nil, rect: SIMD4<Float>, wait: Bool = false) {
+        var P = Params(); P.exposure = exposure; P.rect = rect; shine(&P); P.lean.w = s.index; if x.wholeSun == nil { P.sun.x = 0 }
+        var S = SIMD2(Float(at.out), Float(at.whole)); let cb = queue.makeCommandBuffer()!, r = MTLRenderPassDescriptor(); r.colorAttachments[0].texture = tex; r.colorAttachments[0].loadAction = .clear; r.colorAttachments[0].storeAction = .store
+        let e = cb.makeRenderCommandEncoder(descriptor: r)!; e.setRenderPipelineState(swapQuad); e.setVertexBytes(&P, length: MemoryLayout<Params>.stride, index: 0)
+        e.setFragmentBytes(&P, length: MemoryLayout<Params>.stride, index: 0); e.setFragmentBytes(&S, length: MemoryLayout<SIMD2<Float>>.stride, index: 1)
+        for (i, t) in [(1, x.whole), (3, x.wholeSun ?? dark), (4, x.casing), (5, x.casingSun ?? dark), (6, x.strap), (7, x.strapSun ?? dark)] { e.setFragmentTexture(t, index: i) }
+        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4); e.endEncoding(); if let present { cb.present(present) }
+        cb.commit(); if wait { cb.waitUntilCompleted(); cost = cb.gpuEndTime - cb.gpuStartTime }
+    }
+    func swapPicture(_ x: Pieces, _ s: Strap, _ at: StrapChange.Moment, width: Int, height: Int, rect: SIMD4<Float>) -> CGImage {
+        let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false); t.usage = [.renderTarget, .shaderRead]; t.storageMode = .shared
+        let tex = device.makeTexture(descriptor: t)!; drawSwap(x, s, at, to: tex, rect: rect, wait: true); return Self.image(tex)
     }
 
     /// One frame of the show, over whatever is behind the window. `scale` is pixels to a point.

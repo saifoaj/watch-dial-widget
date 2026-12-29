@@ -32,6 +32,28 @@ fragment float4 bodyF(VOut in [[stage_in]], texture2d<float> body [[texture(1)]]
     return float4(encode(c) * b.a, b.a);
 }
 
+// ---------- a change of strap ----------
+/// `S`: how far out the strap's halves are, and how much of the picture is the watch and strap as one, `body`.
+fragment float4 swapF(VOut in [[stage_in]], texture2d<float> body [[texture(1)]], texture2d<float> bodySun [[texture(3)]], texture2d<float> casing [[texture(4)]], texture2d<float> casingSun [[texture(5)]],
+                      texture2d<float> strap [[texture(6)]], texture2d<float> strapSun [[texture(7)]], constant Params &P [[buffer(0)]], constant float2 &S [[buffer(1)]]) {
+    float2 p = in.p; float px = fwidth(p.x), clear = smoothstep(1.345f, 1.360f, length(p)), noise = (hash(uint2(in.pos.xy)) - .5f) / 255; if (clear <= 0) return 0;
+    int style = wears(P); float4 out = 0;
+    if (S.y < 1) {
+        float2 up = p - CAST; out.a = cast(min(outlineCase(up), outlineStrap(up, style, S.x)), min(outlineCase(p), outlineStrap(p, style, S.x)));
+        #define LAY(C, A) { float a_ = (A); out = float4(encode(tone(C, P.exposure) + noise) * a_, a_) + out * (1 - a_); }
+        float t = abs(p.y) - S.x, wide = strapHalf(1.5f, style), at = p.y < 0 ? 1.455f : 1.560f;
+        float2 tip = float2(abs(p.x) - wide - .008f, t - at); float pin = sdBox(tip, float2(.018f, .017f), .008f);      // the sprung pins that hold it between the lugs
+        if (S.x > .03f && pin < px) { float h = clamp(tip.y / .017f, -1.f, 1.f) * (p.y < 0 ? -1 : 1); LAY(float3(mix(.75f, .05f, smoothstep(-.5f, .7f, h)) + .5f * exp(-pow((h + .45f) / .2f, 2.f))) * roomAt(p, P), saturate(.5f - pin / px)) }
+        if (t > 1.2f) {
+            float2 q = float2(p.x, sign(p.y) * t); float4 s = bodyAt(strap, q, px, true);
+            if (s.a > 0) { float3 c = s.rgb / s.a * roomAt(p, P); if (P.sun.x > 0) c += bodyAt(strapSun, q, px, true).rgb / s.a * P.sun.rgb; LAY(c * overhang(p, style), s.a) }
+        }
+        float4 k = bodyAt(casing, p, px, false); if (k.a > 0) LAY(bodyLight(p, px, k, casingSun, P), k.a)
+    }
+    if (S.y > 0) { float4 b = bodyAt(body, p, px, true); out = mix(out, b.a > 0 ? float4(encode(tone(bodyLight(p, px, b, bodySun, P), P.exposure) + noise) * b.a, b.a) : float4(0), S.y); }
+    return out * clear;
+}
+
 // ---------- the show ----------
 struct Stage { float2 centre, size; float unit, roll, dim, key; float head, rim, sweep, focus; float flash, trail, ripple, sparks; float strap, exposure; };
 constant float2 LANDING = float2(-.715, .715);      // where the red tip stops, on the 16th

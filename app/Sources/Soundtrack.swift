@@ -25,6 +25,22 @@ struct Soundtrack {
         finish()
     }
 
+    /// The pins drawn back, the old strap sliding off, the new one sliding on, and both its pins springing home.
+    init(changeTo new: Strap, from old: Strap, pan: Double) {
+        typealias C = StrapChange; let n = Int((C.length + 0.7) * Self.rate); left = Array(repeating: 0, count: n); right = left; sendL = left; sendR = left
+        let pin: [Mode] = [(2900, 0.5, 0.006), (4650, 0.5, 0.005), (7300, 0.35, 0.003)], home: [Mode] = [(1750, 0.45, 0.016), (2840, 0.5, 0.020), (4420, 0.45, 0.026), (6650, 0.3, 0.020)]
+        strike(0.045, pin, grain: 0.5, 0.0009, level: 0.075, pan: pan - 0.2, send: 0.10); strike(C.release, pin, grain: 0.7, 0.0012, level: 0.13, pan: pan + 0.2, send: 0.12, detune: 0.94)
+        func rub(_ s: Strap, _ from: Double, _ to: Double, out: Bool) {
+            let steel = s == .steel; air(from: from, lasting: to - from, level: steel ? 0.030 : 0.060, low: out ? 420 : 1900, high: out ? 2100 : 380, pan: pan, to: pan)
+            guard steel else { return }                        // links, loose in the hand
+            for i in 0..<9 { let x = (Double(i) + random()) / 9; strike(from + (to - from) * x, home, grain: 0.4, 0.0008, level: 0.012 + 0.020 * (out ? 1 - x : x), pan: pan + 0.6 * (random() - 0.5), send: 0.12, detune: 1.15 + 0.5 * random()) }
+        }
+        rub(old, C.release + 0.05, C.away, out: true); rub(new, C.enter, C.touch + 0.02, out: false)
+        strike(C.touch, [(210, 0.7, 0.014), (640, 0.3, 0.007)], grain: 0.35, 0.003, level: 0.10, pan: pan, send: 0.06)
+        strike(C.snap, home, grain: 0.9, 0.0014, level: 0.22, pan: pan - 0.25, send: 0.16); strike(C.snap + 0.013, home, grain: 0.8, 0.0014, level: 0.18, pan: pan + 0.25, send: 0.16, detune: 1.07)
+        strike(C.snap, [(150, 0.8, 0.026), (320, 0.35, 0.012)], grain: 0.2, 0.002, level: 0.16, pan: pan, send: 0.05); finish()
+    }
+
     private mutating func random() -> Double { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return Double(seed) / Double(UInt32.max) }
     private static func sides(_ pan: Double) -> (Float, Float) { let a = (min(1, max(-1, pan)) + 1) * .pi / 4; return (Float(cos(a) * 1.414), Float(sin(a) * 1.414)) }
 

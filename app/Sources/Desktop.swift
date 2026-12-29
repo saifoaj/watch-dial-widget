@@ -52,7 +52,29 @@ final class StrapWindow: NSWindow {
         if body?.width != wide || worn != renderer.strap { body = renderer.bakeBody(width: wide); worn = renderer.strap }
         rect = SIMD4(Float((frame.midX - middle.x) / unit), Float((middle.y - frame.midY) / unit), Float(w / 2 / unit), Float(h / 2 / unit)); paint()
     }
-    func paint() { if let body, let d = view.metal.nextDrawable() { renderer.drawBody(body, to: d.texture, present: d, rect: rect) } }
+    func paint() {
+        if let c = change, let now = c.film.at(CACurrentMediaTime() - c.start) {
+            let x = now.next ? c.new : c.old; if let d = view.metal.nextDrawable() { renderer.drawSwap(x.1, x.0, now, to: d.texture, present: d, rect: rect); frames += 1 }
+        } else if let body, let d = view.metal.nextDrawable() { change = nil; renderer.drawBody(body, to: d.texture, present: d, rect: rect) }
+    }
+
+    // MARK: changing the strap in view
+
+    private var change: (film: StrapChange, old: (Strap, Renderer.Pieces), new: (Strap, Renderer.Pieces), start: CFTimeInterval)?, order = 0
+    private(set) var changing = false, frames = 0
+    /// Lights both straps in pieces on `queue`, then plays the change from `start`. `begun` is told the new strap's share of the low sun.
+    func change(to s: Strap, start: CFTimeInterval, sunFrom side: Float?, on queue: DispatchQueue, begun: @escaping (MTLTexture?) -> Void) {
+        guard let body, let old = worn, let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) ?? screen else { return }
+        order += 1; changing = true; frames = 0; let mine = order, wide = body.width, unit = CGFloat(rect.z) > 0 ? frame.width / 2 / CGFloat(rect.z) : 1, middle = frame.midY + CGFloat(rect.y) * unit
+        let film = StrapChange(reach: Double(max(screen.frame.maxY - middle, middle - screen.frame.minY) / unit) - 1.2)
+        queue.async { [self] in
+            let a = renderer.pieces(width: wide, strap: old, sunFrom: side), b = renderer.pieces(width: wide, strap: s, sunFrom: side, casing: (a.casing, a.casingSun))
+            DispatchQueue.main.async { [self] in guard mine == order else { return }; change = (film, (old, a), (s, b), max(start, CACurrentMediaTime())); if self.body?.width == wide { self.body = b.whole; worn = s }; begun(b.wholeSun) }
+        }
+    }
+    /// Draws the next frame of the change; false once it is over.
+    func turn() -> Bool { if change != nil { paint(); if change == nil { changing = false } }; return changing }
+    func finish() { order += 1; change = nil; changing = false }
     override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { r }
 }
 
@@ -152,7 +174,8 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     private var baked = "", baking = false
     private var shownDate: Double, jump: (from: Double, to: Double, start: CFTimeInterval)?
     private(set) var slider: NSSlider!, sizeLabel: NSTextField!
-    private let prefs = UserDefaults.standard
+    /// Tests have settings of their own, so that they never touch the owner's.
+    private let prefs = args.contains("--quiet") || args.contains("--menu-test") ? UserDefaults(suiteName: "local.dial.clock.tests")! : .standard
     /// Sizes are what is seen: the width of the tile or, without one, of the watch, whose window is a little larger for its shadow.
     /// Small and Medium match the widths of Apple's small and medium desktop widgets.
     static let sizes: [(String, CGFloat)] = [("Small", 164), ("Medium", 342), ("Large", 442), ("Extra Large", 600)]
@@ -170,7 +193,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let tile = prefs.string(forKey: "tile").flatMap(Tile.init) ?? .strap, before = prefs.object(forKey: "size") as? CGFloat ?? 460
-        let side = before.rounded(); worn = Strap.day(now); renderer.strap = strapOfTheDay
+        let side = before.rounded(); worn = Strap.day(now); wanted = strapOfTheDay; renderer.strap = wanted
         let screen = NSScreen.main!.visibleFrame
         var origin = CGPoint(x: screen.maxX - side - 24, y: screen.maxY - side - 24)
         if let s = prefs.string(forKey: "origin") { origin = NSPointFromString(s); origin.x += ((before - side) / 2).rounded(); origin.y += ((before - side) / 2).rounded() }
@@ -220,14 +243,17 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         jump = nil
         if show != nil { skip(); return }
         guard renderer.base != nil, let screen = window.screen else { return }
+        settle()
         let f = window.frame, s = screen.frame, d = view.frame.width / Self.margin
         var film = Show(demo: Quantieme(from: shownDate, today: Movement(now).date), x: f.midX - s.minX, y: s.maxY - f.midY, unit: d / 2.804, width: s.width, height: s.height, strap: backdrop.tile == .strap, leanX: Double(renderer.lean.x), leanY: Double(renderer.lean.y))
         film.calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let w = StageWindow(screen: screen, renderer: renderer); w.skip = { [weak self] in self?.skip() }; if quiet { w.level = NSWindow.Level(rawValue: window.level.rawValue + 1) }; stage = w
         show = (film, CACurrentMediaTime())
-        if on(.sound), !quiet || args.contains("--sound") { player.play(film, start: show!.start, beat: 0.125 - now.timeIntervalSince1970.truncatingRemainder(dividingBy: 0.125), pan: Double((f.midX - s.midX) / s.width) * 1.2) }
+        if on(.sound), !quiet || args.contains("--sound") { let beat = 0.125 - now.timeIntervalSince1970.truncatingRemainder(dividingBy: 0.125), pan = pan; player.play(start: show!.start) { Soundtrack(show: film, beat: beat, pan: pan) } }
         quiet ? w.orderFrontRegardless() : w.open(); smooth(true); tick()
     }
+    /// Where the watch lies between the left and right edges of the screen, for the ears.
+    private var pan: Double { let s = (window.screen ?? NSScreen.main!).frame; return Double((window.frame.midX - s.midX) / s.width) * 1.2 }
     /// For tests: the show stays down on the desktop, behind the owner's windows, and leaves the keyboard alone.
     private let quiet = args.contains("--quiet") || args.contains("--menu-test")
     private func skip() { if let s = show, s.film.cut == nil { show!.film.cut = CACurrentMediaTime() - s.start; player.stop() } }
@@ -312,7 +338,10 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     @objc private func tick() {
         let m = Movement(now), time = CACurrentMediaTime(), dt = time - lastTick; lastTick = time
         if show == nil { newDay() }; bakeIfNeeded(m); follow(sun: m)
-        if show == nil, !ease(dt), jump == nil, link != nil { smooth(false) }
+        if show == nil {
+            let leaning = ease(dt); if let s = strap, s.changing, !s.turn() { if stats { print("strap changed: \(s.frames) frames") }; if wanted != renderer.strap { exchange(sound: false) } }
+            if !leaning, jump == nil, strap?.changing != true, link != nil { smooth(false) }
+        }
         let gap = (m.date - shownDate).truncatingRemainder(dividingBy: 360)
         if let s = show {
             if let a = s.film.scene(at: time - s.start) {
@@ -337,7 +366,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         if let j = jump {
             let leap = abs(j.to - j.from - 90) < 1, t = min(1, (time - j.start) / (leap ? Quantieme.leap : 0.4))
             shownDate = j.from + (j.to - j.from) * (leap ? Quantieme.snap(t) : 1 - pow(1 - t, 3))
-            if t >= 1 { shownDate = m.date; jump = nil; smooth(false) }
+            if t >= 1 { shownDate = m.date; jump = nil }
         }
         guard window.occlusionState.contains(.visible) || drawAnyway, renderer.base != nil, let d = view.metal.nextDrawable() else { return }
         var moved = (shownDate - (lastDrawn ?? shownDate)).truncatingRemainder(dividingBy: 360); if moved < 0 { moved += 360 }
@@ -404,7 +433,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         slider.maxValue = Double(largest); showSize()
         for i in menu.items {
             if i.action == #selector(preset(_:)) { i.state = abs(CGFloat(i.tag) - diameter) < 1 ? .on : .off }
-            i.submenu?.items.forEach { $0.state = Effect(rawValue: $0.title).map(on) ?? ($0.title == backdrop.tile.rawValue || backdrop.tile == .strap && $0.title == renderer.strap.rawValue) ? .on : .off }
+            i.submenu?.items.forEach { $0.state = Effect(rawValue: $0.title).map(on) ?? ($0.title == backdrop.tile.rawValue || backdrop.tile == .strap && $0.title == wanted.rawValue) ? .on : .off }
             i.submenu?.items.filter { $0.action == #selector(toggleShuffle) }.forEach { $0.state = shuffling ? .on : .off }
             if i.action == #selector(toggleLogin) { i.state = SMAppService.mainApp.status == .enabled ? .on : .off }
         }
@@ -439,20 +468,31 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         let chosen = prefs.string(forKey: "strap").flatMap(Strap.init), today = Strap.day(now)
         return shuffling ? (prefs.object(forKey: "strapDay") as? Int == today ? chosen : nil) ?? Strap.of(day: today) : chosen ?? .black
     }
-    private var worn = 0
-    private func newDay() { let d = Strap.day(now); if d != worn { worn = d; put(strapOfTheDay) } }
-    private func put(_ s: Strap) {
-        guard s != renderer.strap else { return }
-        renderer.strap = s; renderer.sunBody = nil; lit = 0; if !sunKey.isEmpty { sunKey += "?" }          // its low sun is out of date
-        dress()
+    private var worn = 0, wanted = Strap.black, brisk = args.contains("--menu-test")
+    private func newDay() { let d = Strap.day(now); if d != worn { worn = d; put(strapOfTheDay, sound: false) } }          // nobody wants to be woken by it
+    /// Changes the strap in view of its owner, or at once if nobody is looking.
+    private func put(_ s: Strap, sound: Bool) {
+        guard s != wanted else { return }
+        wanted = s; if strap?.changing == true { return }                 // it goes on after the one that is on its way
+        if let w = strap, w.occlusionState.contains(.visible) || quiet, !brisk, show == nil, renderer.base != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { exchange(sound: sound) } else { settle() }
     }
+    private func exchange(sound: Bool) {
+        guard let w = strap else { settle(); return }
+        let new = wanted, old = renderer.strap, start = CACurrentMediaTime() + 0.32, pan = pan          // time enough to light the straps, and for the menu to fade
+        if sound, on(.sound), !quiet { player.play(start: start) { Soundtrack(changeTo: new, from: old, pan: pan) } }
+        w.change(to: new, start: start, sunFrom: renderer.light.sunny && renderer.sunDial != nil ? renderer.light.side : nil, on: bakery) { [self] sun in outdate(); renderer.strap = new; renderer.sunBody = sun; smooth(true) }
+        smooth(true)
+    }
+    private func outdate() { lit = 0; if !sunKey.isEmpty { sunKey += "?" } }          // the low sun was traced on another strap
+    /// Whatever strap is wanted is on, without further ado.
+    private func settle() { strap?.finish(); if renderer.strap != wanted { renderer.strap = wanted; renderer.sunBody = nil; outdate() }; dress() }
     /// Changes the strap, putting it on if the watch was without one.
     @objc private func wear(_ i: NSMenuItem) {
-        prefs.set(i.title, forKey: "strap"); prefs.set(Strap.day(now), forKey: "strapDay"); put(Strap(rawValue: i.title)!)
+        prefs.set(i.title, forKey: "strap"); prefs.set(Strap.day(now), forKey: "strapDay"); put(Strap(rawValue: i.title)!, sound: true)
         let d = diameter; backdrop.tile = .strap; resize(to: d)
     }
     @objc private func toggleShuffle() {
-        if shuffling { prefs.set(renderer.strap.rawValue, forKey: "strap") }; prefs.set(!shuffling, forKey: "shuffle"); prefs.removeObject(forKey: "strapDay"); put(strapOfTheDay)
+        if shuffling { prefs.set(wanted.rawValue, forKey: "strap") }; prefs.set(!shuffling, forKey: "shuffle"); prefs.removeObject(forKey: "strapDay"); put(strapOfTheDay, sound: true)
     }
 
     /// Grows about the watch's centre, but never off the edge of the screen.
@@ -518,6 +558,13 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         newDay(); straps.performActionForItem(at: straps.indexOfItem(withTitle: picked.rawValue)); straps.performActionForItem(at: daily); menuNeedsUpdate(menu); offset += 86400; newDay()
         check(straps.items[daily].state == .off && renderer.strap == picked, "switched off, the \(picked.rawValue) stays on for good"); offset -= 86400; newDay()
         straps.performActionForItem(at: daily); menuNeedsUpdate(menu); check(straps.items[daily].state == .on && renderer.strap == Strap.of(day: today), "switched back on, it wears today's: \(renderer.strap.rawValue)")
+        // the change itself, in view, with a second one asked for while it is under way
+        func wait(_ s: Double, until done: () -> Bool) { let end = Date().addingTimeInterval(s); while !done(), Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) } }
+        let first = Strap.allCases.first { $0 != renderer.strap }!, second = Strap.allCases.last { $0 != renderer.strap && $0 != first }!, stays = window.frame; brisk = false; wait(3) { renderer.base != nil }
+        straps.performActionForItem(at: straps.indexOfItem(withTitle: first.rawValue)); menuNeedsUpdate(menu); let begun = strap!.changing && offered.filter { $0.state == .on }.map(\.title) == [first.rawValue]
+        wait(3) { renderer.strap == first && strap!.frames > 20 }; let half = strap!.changing, seen = strap!.frames; straps.performActionForItem(at: straps.indexOfItem(withTitle: second.rawValue))
+        wait(6) { renderer.strap == second && !strap!.changing }
+        check(begun && half && seen > 20 && renderer.strap == second && strap!.worn == second && !strap!.changing && strap!.frames > 60 && window.frame == stays, "the \(first.rawValue) slides on in view, then the \(second.rawValue) that was picked meanwhile, in \(strap!.frames) frames"); brisk = true
         resize(to: 342); let still = window.frame, wanted = CGPoint(x: still.midX - full.minX, y: full.maxY - still.midY)
         menu.performActionForItem(at: 0); let a = show?.film.scene(at: 0)
         check(show != nil && stage?.frame == full && a.map { abs($0.x - wanted.x) < 0.01 && abs($0.y - wanted.y) < 0.01 && abs($0.unit * 2.804 - 342) < 1 } == true, "the first starts the show, from exactly where the watch is")

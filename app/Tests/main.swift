@@ -135,6 +135,19 @@ for z in ["Asia/Dubai", "Europe/London", "America/New_York"] {
     check(ok, "\(z): changes exactly at midnight on 800 days running, clock changes included")
 }
 
+print("changing the strap")
+let swap = StrapChange(reach: 6.4), moments = stride(from: 0.0, to: StrapChange.length, by: 1 / 120.0).map { ($0, swap.at($0)!) }
+check(moments.first!.1 == StrapChange.Moment() && swap.at(StrapChange.length) == nil && moments.last!.1.whole == 1 && moments.last!.1.out < 0.0002, "begins and ends as one piece, with nothing left out of place")
+let turned = moments.firstIndex { $0.1.next }!
+check(moments[turned - 1].1.out == 6.4 && moments[turned].1.out > 6.0 && !moments[turned...].contains { !$0.1.next }, "the new strap comes on only when the old one is off the screen")
+check(zip(moments, moments.dropFirst()).allSatisfy { $0.1.next != $1.1.next || ($0.1.next ? $1.0 > StrapChange.snap || $1.1.out <= $0.1.out + 1e-9 : $1.1.out >= $0.1.out) }, "the old one only ever leaves, and the new one only ever arrives")
+check(moments.allSatisfy { $0.1.whole == 0 || $0.1.out < 0.0005 }, "it is never drawn as one piece while the strap is off")
+for (a, b) in [(Strap.black, Strap.tan), (.tan, .steel)] {
+    let t = Soundtrack(changeTo: b, from: a, pan: 0.3), r = Soundtrack.rate, loud = t.left.indices.max { abs(t.left[$0]) < abs(t.left[$1]) }!, at_ = Double(loud) / r
+    let rest = t.left.indices.filter { abs(Double($0) / r - at_) > 0.03 }.map { abs(t.left[$0]) }.max()!
+    check(abs(at_ - StrapChange.snap) < 0.02 && abs(t.left[loud]) < 0.72 && rest < abs(t.left[loud]) * 0.8 && t.left.last! == 0, "\(b.rawValue): the loudest moment is the click home, \(String(format: "%.0f", (at_ - StrapChange.snap) * 1000)) ms after it is seen")
+}
+
 print("moon against every new and full moon of 2026 and 2027 (US Naval Observatory)")
 let usno = "2026-01-03 10:03 full|2026-01-18 19:52 new|2026-02-01 22:09 full|2026-02-17 12:01 new|2026-03-03 11:38 full|2026-03-19 01:23 new|2026-04-02 02:12 full|2026-04-17 11:52 new|2026-05-01 17:23 full|2026-05-16 20:01 new|2026-05-31 08:45 full|2026-06-15 02:54 new|2026-06-29 23:56 full|2026-07-14 09:43 new|2026-07-29 14:36 full|2026-08-12 17:37 new|2026-08-28 04:18 full|2026-09-11 03:27 new|2026-09-26 16:49 full|2026-10-10 15:50 new|2026-10-26 04:12 full|2026-11-09 07:02 new|2026-11-24 14:53 full|2026-12-09 00:52 new|2026-12-24 01:28 full|2027-01-07 20:24 new|2027-01-22 12:17 full|2027-02-06 15:56 new|2027-02-20 23:23 full|2027-03-08 09:29 new|2027-03-22 10:44 full|2027-04-06 23:51 new|2027-04-20 22:27 full|2027-05-06 10:58 new|2027-05-20 10:59 full|2027-06-04 19:40 new|2027-06-19 00:44 full|2027-07-04 03:02 new|2027-07-18 15:45 full|2027-08-02 10:05 new|2027-08-17 07:29 full|2027-08-31 17:41 new|2027-09-15 23:03 full|2027-09-30 02:36 new|2027-10-15 13:47 full|2027-10-29 13:36 new|2027-11-14 03:26 full|2027-11-28 03:24 new|2027-12-13 16:09 full|2027-12-27 20:12 new"
 var worst = 0.0, count = 0

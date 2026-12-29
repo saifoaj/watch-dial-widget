@@ -41,6 +41,21 @@ if let out = option("--body") {
 /// `--strap black`, `brown`, `navy` or `steel`
 func wear(_ r: Renderer) { if let n = option("--strap")?.lowercased(), let s = Strap.allCases.first(where: { $0.rawValue.lowercased().hasPrefix(n) }) { r.strap = s } }
 
+if let dir = option("--swap") {
+    // a change from `--strap` to `--to`, frames at `--at`, `--size` pixels to a dial unit, and what the frames cost at the size of the desktop
+    let r = try Renderer(resources: resources, signature: signature), m = Movement(instant ?? Date()); wear(r); let old = r.strap, new = Strap.allCases.first { $0.rawValue.lowercased().hasPrefix(option("--to") ?? "tan") }!
+    let u = Double(option("--size") ?? "") ?? 185.5, reach = Double(option("--reach") ?? "") ?? 3.2, change = StrapChange(reach: 6); r.use(r.bake(m, samples: 128)); light(r, m, samples: 128); let t0 = Date()
+    let low = r.sunDial == nil ? nil : r.light.side, a = r.pieces(width: Int(3.5 * u), strap: old, sunFrom: low), b = r.pieces(width: Int(3.5 * u), strap: new, sunFrom: low, casing: (a.casing, a.casingSun)); print(String(format: "both straps in pieces: %.0f ms", Date().timeIntervalSince(t0) * 1000))
+    let w = Int(3.5 * u), h = Int(2 * reach * u), side = Int(2.92 * u), face = r.snapshot(m, size: side, asLit: true)
+    for t in (option("--at") ?? "").split(separator: ",").compactMap({ Double($0) }) {
+        let now = change.at(t)!, c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.draw(r.swapPicture(now.next ? b : a, now.next ? new : old, now, width: w, height: h, rect: SIMD4(0, 0, 1.75, Float(reach))), in: CGRect(x: 0, y: 0, width: w, height: h)); c.draw(face, in: CGRect(x: (w - side) / 2, y: (h - side) / 2, width: side, height: side))
+        writePNG(c.makeImage()!, "\(dir)/swap-\(String(format: "%.2f", t)).png"); print(String(format: "%.2f s: out %.3f, whole %.2f", t, now.out, now.whole), now.next ? new.rawValue : old.rawValue)
+    }
+    var costs = [Double](); for i in 0..<Int(StrapChange.length * 120) { let now = change.at(Double(i) / 120)!; _ = r.swapPicture(now.next ? b : a, now.next ? new : old, now, width: 890, height: 3928, rect: SIMD4(0, 0, 1.75, 7.73)); costs.append(r.cost * 1000) }
+    costs.sort(); print(String(format: "%d frames at 890 x 3928: graphics time median %.2f ms, slowest %.2f ms", costs.count, costs[costs.count / 2], costs.last!)); exit(0)
+}
+if let out = option("--strap-track") { let t = Soundtrack(changeTo: Strap(rawValue: option("--strap") ?? "") ?? .tan, from: .black, pan: 0.2); try t.wav.write(to: URL(fileURLWithPath: out)); exit(0) }
 if let out = option("--track") {
     let m = Movement(instant ?? Date()), t0 = Date(), t = Soundtrack(show: Show(demo: Quantieme(from: m.date, today: m.date), x: 1200, y: 400, unit: 120, width: 1512, height: 982, strap: true), beat: 0.05, pan: 0.5)
     print(String(format: "sound worked out in %.0f ms", Date().timeIntervalSince(t0) * 1000)); try t.wav.write(to: URL(fileURLWithPath: out)); exit(0)

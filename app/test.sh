@@ -2,4 +2,4 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
-swiftc -O -swift-version 5 Shared/Movement.swift Shared/MoonSetting.swift Shared/Quantieme.swift Shared/Schedule.swift Shared/Daylight.swift Shared/Strap.swift Sources/Show.swift Sources/Soundtrack.swift Tests/main.swift -o "$OUT/t" && "$OUT/t"
+swiftc -O -swift-version 5 Shared/Movement.swift Shared/MoonSetting.swift Shared/Quantieme.swift Shared/Schedule.swift Shared/Daylight.swift Shared/Strap.swift Sources/Show.swift Sources/StrapChange.swift Sources/Soundtrack.swift Tests/main.swift -o "$OUT/t" && "$OUT/t"

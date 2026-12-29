@@ -139,6 +139,21 @@ static float outline(float2 p, int style) {
     d = smin(d, a.x - strapHalf(max(a.y, 1.3f), style), .06f);
     return smin(d, sdBox(p - float2(1.485f, .038f), float2(.092f, .188f), .03f), .03f);
 }
+/// The same with the strap off, and the strap by itself with its halves drawn `off` away from the case.
+static float outlineCase(float2 p) {
+    float d = smin(length(p) - 1.402f, sdBox(abs(p) - float2(.773f, 1.0f), float2(.067f, p.y < 0 ? .50f : .68f), .05f), .05f);
+    return smin(d, sdBox(p - float2(1.485f, .038f), float2(.092f, .188f), .03f), .03f);
+}
+constant float STRAPEND = 1.390f;                // the strap's curved end follows the case at this radius
+static float outlineStrap(float2 p, int style, float off) { float t = max(abs(p.y) - off, 0.f); return max(abs(p.x) - strapHalf(max(t, 1.3f), style), STRAPEND - length(float2(p.x, t))); }
+/// How dark the desktop is, `d` from the shape that is a little nearer the light and `n` from the shape itself.
+static float cast(float d, float n) { d = max(d, 0.f); n = max(n, 0.f); return saturate(.26f * exp(-d * d / .0045f) + .24f * exp(-d / .11f) + .20f * exp(-n * n / .0003f)) * smoothstep(.34f, .10f, n); }
+constant float2 CAST = float2(.012f, .045f);
+/// The case and lugs hang over the start of the strap.
+static float overhang(float2 p, int style) {
+    float r = length(p), t = abs(p.y); if (style == 3) return mix(.16f, 1.f, smoothstep(1.400f, 1.420f, r));
+    float k = mix(.10f, 1.f, smoothstep(1.405f, 1.53f, r + .02f * (1 - abs(p.x)))); return t < (p.y < 0 ? 1.52f : 1.70f) ? k * smoothstep(-.01f, .05f, .706f - abs(p.x)) : k;
+}
 /// Light in a polished lug. Above, it mirrors the panel from end to end; below, it dips through a black flag before the tip.
 static float lugLight(float2 p, float u, float v, float rim) {
     float l;
@@ -236,18 +251,19 @@ kernel void bodyTrace(texture2d<float, access::read_write> acc [[texture(0)]], t
     float px = 2 * BODY_X / acc.get_width(), reach = reachOf(Z);
     Rng g = { (id.x * 1973u + id.y * 9277u + P.frame * 26699u) | 1u }; g.next(); g.next();
     float4 sum = 0; bool sunOnly = P.lean.z > 0; int style = wears(P); Hide H = hideOf(style);
+    int piece = int(P.sprite + .5f); float inner = piece == 2 ? STRAPEND : 1.33f;           // 0 the whole body, 1 the lugs and crown alone, 2 the strap alone; the pieces have no shadow
     for (uint i = 0; i < P.spp; i++) {
         float2 p = (float2(id) + float2(g.next(), g.next())) * px - float2(BODY_X, reach);
         float r = length(p), u, v, rim; float3 c = 0; float a = 0;
         float sx = sign(p.x), sy = sign(p.y), t = abs(p.y);
         Part s = strapAt(Z, K, p);
-        if (lugSide(p, u, v, rim) < 0 && r > 1.33f) {
+        if (piece != 2 && lugSide(p, u, v, rim) < 0 && r > 1.33f) {
             c = sunOnly ? float3((sx == P.sun.w ? .10f + 1.05f * u * u : .06f) * smoothstep(1.400f, 1.46f, r)) : lugLight(p, u, v, rim) * mix(.30f, 1.f, smoothstep(1.400f, 1.432f, r)) * float3(.985f, .99f, 1.f); a = 1;
-        } else if (style == 3 && r > 1.33f && t > 1.f && abs(p.x) < strapHalf(t, 3)) {
+        } else if (piece != 1 && style == 3 && r > inner && t > 1.f && abs(p.x) < strapHalf(t, 3)) {
             Steel k = steel(p); float3 v = float3(0, 0, 1); a = 1;
             float l = k.kind == 0 ? (sunOnly ? .001f : .0022f) : sunOnly ? steelSun(k, v, P.sun.w) : steelGlow(k, v); if (k.kind == 2) l *= 1 + 1.12f * (brushing(p) - .5f);
-            c = l * mix(1.f, .84f, smoothstep(1.9f, 3.5f, t)) * mix(.16f, 1.f, smoothstep(1.400f, 1.420f, r)) * float3(.985f, .99f, 1.f);
-        } else if (style != 3 && s.m > 0 && r > 1.33f) {
+            c = l * mix(1.f, .84f, smoothstep(1.9f, 3.5f, t)) * (piece ? smoothstep(-.01f, .03f, r - STRAPEND) : overhang(p, 3)) * float3(.985f, .99f, 1.f);
+        } else if (piece != 1 && style != 3 && s.m > 0 && r > inner) {
             float e = 2 * BODY_X / Z.get_width(); float3 n = float3(0, 0, 1);
             Part x0 = strapAt(Z, K, p - float2(e, 0)), x1 = strapAt(Z, K, p + float2(e, 0)), y0 = strapAt(Z, K, p - float2(0, e)), y1 = strapAt(Z, K, p + float2(0, e));
             float2 gr = float2(x0.m && x1.m ? x0.z - x1.z : sx * .008f, y0.m && y1.m ? y0.z - y1.z : 0.f) / (2 * e);
@@ -259,10 +275,9 @@ kernel void bodyTrace(texture2d<float, access::read_write> acc [[texture(0)]], t
             float3 base = s.m == 1 ? H.scale : s.m == 2 ? H.crease + H.fibre * (s.fibre * s.fibre * s.fibre) : H.yarn + H.twist * s.fibre;
             if (style > 3 && s.m == 1) base *= (.60f + .80f * s.fibre) * mix(.22f, 1.f, smoothstep(.004f, .016f, strapHalf(t, style) - abs(p.x)));      // uneven dye, and edges painted dark
             float ao = s.m == 1 ? mix(.35f, 1.f, smoothstep(0.f, .018f, s.e)) : s.m == 2 ? mix(.95f, .30f, smoothstep(-.010f, 0.f, s.e)) : 1;
-            float under = smoothstep(1.405f, 1.53f, r + .02f * (1 - abs(p.x)));                      // the case hangs over the start of the strap
-            float side = smoothstep(0.f, .03f, strapHalf(t, style) - abs(p.x)) * .8f + .2f; if (t < (p.y < 0 ? 1.52f : 1.70f)) side *= smoothstep(-.01f, .05f, .706f - abs(p.x));
-            c = (base * irr + spec) * ao * mix(.10f, 1.f, under) * side; a = 1;
-        } else {
+            float side = smoothstep(0.f, .03f, strapHalf(t, style) - abs(p.x)) * .8f + .2f;
+            c = (base * irr + spec) * ao * side * (piece ? .22f + .78f * smoothstep(0.f, .07f, r - STRAPEND) : overhang(p, style)); a = 1;      // by itself, its end is seen to be rolled over
+        } else if (piece != 2) {
             float2 q = p - float2(1.48f, .038f); float R = q.x < .047f ? .188f : .155f;              // crown, a fluted cylinder on its side
             if (q.x > -.085f && q.x < .097f && abs(q.y) < R - (q.x < -.030f ? (-.030f - q.x) * 1.1f : 0.f)) {
                 float f = asin(clamp(q.y / R, -1.f, 1.f)), tilt = 0;
@@ -272,10 +287,10 @@ kernel void bodyTrace(texture2d<float, access::read_write> acc [[texture(0)]], t
                 c = .92f * (sunOnly ? float3(lamp(d, P.sun.w) + .10f) : studio(p * .75f, d, table)) * (q.x < -.040f ? .30f : 1.f); if (abs(q.x - .047f) < .004f) c *= .25f; a = 1;
             }
         }
+        if (piece) { sum += float4(min(c, 6.f), a); continue; }
         if (a == 0 && abs(p.x) < .73f && t > 1.1f && t < (p.y < 0 ? 1.50f : 1.68f)) { c = sunOnly ? 0.f : .004f; a = 1; }     // the slit between strap and lug
         if (a == 0) {                                                                                // soft shadow on whatever lies beneath
-            float d = max(outline(p - float2(.012f, .045f), style), 0.f), n = max(outline(p, style), 0.f);
-            a = saturate(.26f * exp(-d * d / .0045f) + .24f * exp(-d / .11f) + .20f * exp(-n * n / .0003f)) * smoothstep(.34f, .10f, n);
+            a = cast(outline(p - CAST, style), outline(p, style));
         }
         sum += float4(min(c, 6.f), a);
     }
