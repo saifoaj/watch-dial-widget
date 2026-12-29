@@ -117,14 +117,14 @@ kernel void bodyTrace(texture2d<float, access::read_write> acc [[texture(0)]], t
                       constant float *table [[buffer(1)]], uint2 id [[thread_position_in_grid]]) {
     float px = 2 * BODY_X / acc.get_width(), reach = reachOf(Z);
     Rng g = { (id.x * 1973u + id.y * 9277u + P.frame * 26699u) | 1u }; g.next(); g.next();
-    float4 sum = 0;
+    float4 sum = 0; bool sunOnly = P.lean.z > 0;
     for (uint i = 0; i < P.spp; i++) {
         float2 p = (float2(id) + float2(g.next(), g.next())) * px - float2(BODY_X, reach);
         float r = length(p), u, v, rim; float3 c = 0; float a = 0;
         float sx = sign(p.x), sy = sign(p.y), t = abs(p.y);
         Part s = strapAt(Z, K, p);
         if (lugSide(p, u, v, rim) < 0 && r > 1.33f) {
-            c = lugLight(p, u, v, rim) * mix(.30f, 1.f, smoothstep(1.400f, 1.432f, r)) * float3(.985f, .99f, 1.f); a = 1;
+            c = sunOnly ? float3((sx == P.sun.w ? .10f + 1.05f * u * u : .06f) * smoothstep(1.400f, 1.46f, r)) : lugLight(p, u, v, rim) * mix(.30f, 1.f, smoothstep(1.400f, 1.432f, r)) * float3(.985f, .99f, 1.f); a = 1;
         } else if (s.m > 0 && r > 1.33f) {
             float e = 2 * BODY_X / Z.get_width(); float3 n = float3(0, 0, 1);
             Part x0 = strapAt(Z, K, p - float2(e, 0)), x1 = strapAt(Z, K, p + float2(e, 0)), y0 = strapAt(Z, K, p - float2(0, e)), y1 = strapAt(Z, K, p + float2(0, e));
@@ -132,8 +132,8 @@ kernel void bodyTrace(texture2d<float, access::read_write> acc [[texture(0)]], t
             n = normalize(float3(clamp(gr, -2.5f, 2.5f), 1));
             float cs = n.z, fres = .04f + .96f * pow(1 - cs, 5.f);
             float rough = s.m == 1 ? .30f : .60f, gain = s.m == 1 ? 1.f : .45f;
-            float3 d = gloss(n, rough, g); if (d.z < .02f) d.z = .02f; float spec = fres * gain * leatherLight(p, normalize(d));
-            float3 dd = cosine(n, g); float irr = leatherLight(p, dd) * .22f + (s.m == 1 ? .20f : .95f);
+            float3 d = gloss(n, rough, g); if (d.z < .02f) d.z = .02f; float spec = fres * gain * (sunOnly ? 1.1f * lamp(d, P.sun.w) : leatherLight(p, normalize(d)));
+            float3 dd = cosine(n, g); float irr = sunOnly ? .8f * max(0.f, dot(n, lampAt(P.sun.w))) : leatherLight(p, dd) * .22f + (s.m == 1 ? .20f : .95f);
             float3 base = s.m == 1 ? float3(.0058f, .0056f, .0057f) : s.m == 2 ? float3(.004f + .24f * s.fibre * s.fibre * s.fibre) : float3(.10f + .24f * s.fibre);
             float ao = s.m == 1 ? mix(.35f, 1.f, smoothstep(0.f, .018f, s.e)) : s.m == 2 ? mix(.95f, .30f, smoothstep(-.010f, 0.f, s.e)) : 1;
             float under = smoothstep(1.405f, 1.53f, r + .02f * (1 - abs(p.x)));                      // the case hangs over the start of the strap
@@ -146,10 +146,10 @@ kernel void bodyTrace(texture2d<float, access::read_write> acc [[texture(0)]], t
                 bool ribs = q.x > -.040f && q.x < .047f;
                 if (ribs) f += .62f * sin(f * 17.f + .6f); if (q.x > .083f) tilt = (q.x - .083f) * 55; if (ribs && q.x > .036f) tilt = .7f; if (ribs && q.x < -.028f) tilt = -.7f;
                 float3 n = normalize(float3(tilt, sin(f), max(cos(f), .12f))), d = gloss(n, ribs ? .16f : .12f, g); d.z = max(d.z, .02f);
-                c = .92f * studio(p * .75f, d, table) * (q.x < -.040f ? .30f : 1.f); if (abs(q.x - .047f) < .004f) c *= .25f; a = 1;
+                c = .92f * (sunOnly ? float3(lamp(d, P.sun.w) + .10f) : studio(p * .75f, d, table)) * (q.x < -.040f ? .30f : 1.f); if (abs(q.x - .047f) < .004f) c *= .25f; a = 1;
             }
         }
-        if (a == 0 && abs(p.x) < .73f && t > 1.1f && t < (p.y < 0 ? 1.50f : 1.68f)) { c = .004f; a = 1; }     // the slit between strap and lug
+        if (a == 0 && abs(p.x) < .73f && t > 1.1f && t < (p.y < 0 ? 1.50f : 1.68f)) { c = sunOnly ? 0.f : .004f; a = 1; }     // the slit between strap and lug
         if (a == 0) {                                                                                // soft shadow on whatever lies beneath
             float d = max(outline(p - float2(.012f, .045f)), 0.f), n = max(outline(p), 0.f);
             a = saturate(.26f * exp(-d * d / .0045f) + .24f * exp(-d / .11f) + .20f * exp(-n * n / .0003f)) * smoothstep(.34f, .10f, n);

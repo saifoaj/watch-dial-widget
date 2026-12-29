@@ -15,6 +15,9 @@ struct Quantieme {
     static let leapStart = firstDay + pace.reduce(0, +) + suspense
     static let length = leapStart + leap + rest + back
 
+    /// When the hand clicks into the 1st, the 2nd and so on to the 15th.
+    static let arrivals: [Double] = { var t = firstDay; return pace.map { let a = t + 0.9 * min(0.3, 0.7 * $0); t += $0; return a } }()
+
     private static func ease(_ x: Double) -> Double { let t = min(1, max(0, x)); return t * t * (3 - 2 * t) }
     /// Released like a spring: gathers speed and stops dead.
     static func snap(_ x: Double) -> Double { pow(min(1, max(0, x)), 1.7) }

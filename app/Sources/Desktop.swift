@@ -35,7 +35,7 @@ enum Tile: String, CaseIterable {
 /// The lugs, crown and strap, running from edge to edge of the screen under the watch. Drawn once, moves with the watch, ignores the mouse.
 final class StrapWindow: NSWindow {
     private let view = ClockView(frame: .zero), renderer: Renderer
-    private var body: MTLTexture?
+    private var body: MTLTexture?, rect = SIMD4<Float>()
     init(renderer: Renderer) {
         self.renderer = renderer
         super.init(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
@@ -49,9 +49,9 @@ final class StrapWindow: NSWindow {
         view.metal.contentsScale = k; view.metal.drawableSize = CGSize(width: w * k, height: h * k)
         let wide = min(2400, max(500, Int(3.5 * unit * k)))
         if body?.width != wide { body = renderer.bakeBody(width: wide) }
-        guard let body, let d = view.metal.nextDrawable() else { return }
-        renderer.drawBody(body, to: d.texture, present: d, rect: SIMD4(Float((frame.midX - middle.x) / unit), Float((middle.y - frame.midY) / unit), Float(w / 2 / unit), Float(h / 2 / unit)))
+        rect = SIMD4(Float((frame.midX - middle.x) / unit), Float((middle.y - frame.midY) / unit), Float(w / 2 / unit), Float(h / 2 / unit)); paint()
     }
+    func paint() { if let body, let d = view.metal.nextDrawable() { renderer.drawBody(body, to: d.texture, present: d, rect: rect) } }
     override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { r }
 }
 
@@ -145,6 +145,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     private var window: NSWindow!, view: ClockView!, backdrop: Backdrop!, guide: GuideWindow?
     private(set) var show: (film: Show, start: CFTimeInterval)?
     private var stage: StageWindow?, strap: StrapWindow?
+    private let player = Player()
     private let clock = DispatchSource.makeTimerSource(queue: .main)
     private let bakery = DispatchQueue(label: "bake", qos: .userInitiated)
     private var baked = "", baking = false
@@ -194,8 +195,11 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(tick), name: NSWorkspace.didWakeNotification, object: nil)
         clock.setEventHandler { [weak self] in guard let self else { return }; if self.link == nil || CACurrentMediaTime() - self.lastTick > 0.1 { self.tick() } }
+        let mouse: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        monitors = [NSEvent.addGlobalMonitorForEvents(matching: mouse) { [weak self] _ in self?.follow() } as Any, NSEvent.addLocalMonitorForEvents(matching: mouse) { [weak self] e in self?.follow(); return e } as Any]
         beat(); clock.resume(); tick()
         if let p = option("--menu-test") { selfTest(picture: p) }
+        if args.contains("--sway") { drawAnyway = true; Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { _ in let t = CACurrentMediaTime(); self.aim(SIMD2(Float(sin(t * 2)), Float(cos(t * 1.7))) * 0.13) } }
         if args.contains("--play") { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.playJump() } }
     }
 
@@ -213,14 +217,16 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         if show != nil { skip(); return }
         guard renderer.base != nil, let screen = window.screen else { return }
         let f = window.frame, s = screen.frame, d = view.frame.width / Self.margin
-        var film = Show(demo: Quantieme(from: shownDate, today: Movement(now).date), x: f.midX - s.minX, y: s.maxY - f.midY, unit: d / 2.804, width: s.width, height: s.height, strap: backdrop.tile == .strap)
+        var film = Show(demo: Quantieme(from: shownDate, today: Movement(now).date), x: f.midX - s.minX, y: s.maxY - f.midY, unit: d / 2.804, width: s.width, height: s.height, strap: backdrop.tile == .strap, leanX: Double(renderer.lean.x), leanY: Double(renderer.lean.y))
         film.calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let w = StageWindow(screen: screen, renderer: renderer); w.skip = { [weak self] in self?.skip() }; if quiet { w.level = NSWindow.Level(rawValue: window.level.rawValue + 1) }; stage = w
-        show = (film, CACurrentMediaTime()); quiet ? w.orderFrontRegardless() : w.open(); smooth(true); tick()
+        show = (film, CACurrentMediaTime())
+        if on(.sound), !quiet || args.contains("--sound") { player.play(film, start: show!.start, beat: 0.125 - now.timeIntervalSince1970.truncatingRemainder(dividingBy: 0.125), pan: Double((f.midX - s.midX) / s.width) * 1.2) }
+        quiet ? w.orderFrontRegardless() : w.open(); smooth(true); tick()
     }
     /// For tests: the show stays down on the desktop, behind the owner's windows, and leaves the keyboard alone.
     private let quiet = args.contains("--quiet") || args.contains("--menu-test")
-    private func skip() { if let s = show, s.film.cut == nil { show!.film.cut = CACurrentMediaTime() - s.start } }
+    private func skip() { if let s = show, s.film.cut == nil { show!.film.cut = CACurrentMediaTime() - s.start; player.stop() } }
     /// The desktop's own watch is out of sight while the show has it.
     private func lend(_ away: Bool) { if backdrop.tile.bare { window.alphaValue = away ? 0 : 1; strap?.alphaValue = away ? 0 : 1 } else { view.isHidden = away; backdrop.shadow(away) } }
     private func drawStage(_ m: Movement, _ s: Scene) {
@@ -235,6 +241,54 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             if guide == nil { guide = GuideWindow(renderer: renderer, bakery: bakery) }
             guide!.open()
         }
+    }
+
+    // MARK: light and reflections
+
+    enum Effect: String, CaseIterable { case sound = "Sound", daylight = "Light Follows the Day", depth = "Reflections Follow the Pointer" }
+    private func on(_ e: Effect) -> Bool { prefs.object(forKey: e.rawValue) as? Bool ?? true }
+    @objc private func toggle(_ i: NSMenuItem) {
+        let e = Effect(rawValue: i.title)!; prefs.set(!on(e), forKey: e.rawValue)
+        if e == .daylight { lit = 0; tick() }; if e == .depth { follow() }; if e == .sound, !on(.sound) { player.stop() }
+    }
+
+    private static let cities = ["/usr/share/zoneinfo/zone.tab", "/usr/share/zoneinfo.default/zone.tab"].lazy.compactMap { try? String(contentsOfFile: $0, encoding: .utf8) }.first
+    private var place: (zone: String, at: Daylight.Place)?, lit = 0.0, sunKey = ""
+    /// Follows the sun over the time zone's city, a few times a minute. A low sun is traced separately, once for each morning and evening.
+    private func follow(sun m: Movement) {
+        let time = CACurrentMediaTime(); guard time - lit > 15 || lit == 0 else { return }; lit = time
+        var l = Daylight(); let zone = TimeZone.current
+        if on(.daylight) {
+            if place?.zone != zone.identifier { place = (zone.identifier, Daylight.place(zone: zone, list: Self.cities, at: now)) }
+            let s = Daylight.sun(at: now, place!.at); l = Daylight(height: s.height, rising: s.rising)
+        }
+        let key = l.sunny ? "\(l.side)/\(baked)" : ""
+        if key != sunKey, baking || (baked.isEmpty && !key.isEmpty) { lit = 0 }      // the dial comes first: look again on the next beat
+        if key != sunKey, !baking {
+            if key.isEmpty { sunKey = ""; renderer.sunDial = nil; renderer.sunBody = nil } else if !baked.isEmpty {
+                baking = true
+                bakery.async { [self] in
+                    let d = renderer.bakeSun(m, side: l.side, samples: 384), b = renderer.bakeBody(sunFrom: l.side)
+                    DispatchQueue.main.async { self.renderer.sunDial = d; self.renderer.sunBody = b; self.sunKey = key; self.baking = false; self.strap?.paint() }
+                }
+            }
+        }
+        if l != renderer.light { renderer.light = l; strap?.paint() }
+    }
+
+    private var monitors: [Any] = [], target = SIMD2<Float>(), painted = SIMD2<Float>()
+    /// The watch leans a little towards the pointer, up to about nine degrees.
+    private func follow() {
+        guard show == nil, window.occlusionState.contains(.visible) || quiet else { return }
+        let p = NSEvent.mouseLocation, d = CGPoint(x: p.x - window.frame.midX, y: window.frame.midY - p.y), far = hypot(d.x, d.y)
+        aim(on(.depth) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && far > 1 ? SIMD2(Float(d.x / far), Float(d.y / far)) * 0.15 * Float(tanh(far / (1.1 * diameter))) : .zero)
+    }
+    private func aim(_ to: SIMD2<Float>) { target = to; if abs(target.x - renderer.lean.x) + abs(target.y - renderer.lean.y) > 0.0008 { smooth(true) } }
+    /// Eases the lean along; false once it has come to rest.
+    private func ease(_ dt: Double) -> Bool {
+        let gap = target - renderer.lean; if abs(gap.x) + abs(gap.y) < 0.0004 { renderer.lean = target } else { renderer.lean += gap * Float(1 - exp(-min(dt, 0.05) * 9)) }
+        let off = renderer.lean - painted; if abs(off.x) + abs(off.y) > 0.0012 || (renderer.lean == target && off != .zero) { painted = renderer.lean; strap?.paint() }
+        return renderer.lean != target
     }
 
     /// Wake exactly on each beat of the balance: 8 a second.
@@ -252,8 +306,9 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     }
 
     @objc private func tick() {
-        let m = Movement(now), time = CACurrentMediaTime(); lastTick = time
-        bakeIfNeeded(m)
+        let m = Movement(now), time = CACurrentMediaTime(), dt = time - lastTick; lastTick = time
+        bakeIfNeeded(m); follow(sun: m)
+        if show == nil, !ease(dt), jump == nil, link != nil { smooth(false) }
         let gap = (m.date - shownDate).truncatingRemainder(dividingBy: 360)
         if let s = show {
             if let a = s.film.scene(at: time - s.start) {
@@ -261,6 +316,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
                 if lastHand != nil, time - s.start > 0.05, !lent { lent = true; lend(true) }
                 if stats { pace.append(time) }; return
             }
+            if stats { print(player.report); for (a, b) in zip(pace, pace.dropFirst()) where b - a > 0.012 { print(String(format: "  a gap of %.1f ms at %.2f s", (b - a) * 1000, a - s.start)) } }
             if stats, pace.count > 2 {
                 let g = zip(pace, pace.dropFirst()).map { $1 - $0 }.sorted()
                 print(String(format: "show: %d frames in %.2f s, %.0f a second, %d gaps over 12 ms, longest %.1f ms; the watch comes home to %.1f, %@", pace.count, pace.last! - pace.first!, Double(pace.count - 1) / (pace.last! - pace.first!), g.filter { $0 > 0.012 }.count, g.last! * 1000, m.date, NSStringFromRect(window.frame))); pace = []; fflush(stdout)
@@ -291,6 +347,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         let t = CACurrentMediaTime()
         if t - lastLog >= 2 {
             print(String(format: "%.1f frames/s, %d positions, %@ %@ %d, date hand %.1f, on screen %@", Double(frames) / (t - lastLog), drawn.count, m.day, m.month, m.dayOfMonth, shownDate, window.isVisible ? "yes" : "no"))
+            print(String(format: "  light: ambient %.2f %.2f %.2f, sun %.2f from the %@, night %.2f, low sun %@", renderer.light.ambient.x, renderer.light.ambient.y, renderer.light.ambient.z, renderer.light.sun.x, renderer.light.side < 0 ? "left" : "right", renderer.light.night, renderer.sunDial != nil && renderer.sunBody != nil ? "traced" : renderer.light.sunny ? "MISSING" : "not needed"))
             frames = 0; drawn = []; lastLog = t
         }
         fflush(stdout)
@@ -330,6 +387,8 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         m.addItem(.separator())
         let b = NSMenuItem(title: "Style", action: nil, keyEquivalent: ""); b.submenu = NSMenu(); m.addItem(b)
         for t in Tile.allCases { let i = NSMenuItem(title: t.rawValue, action: #selector(lay(_:)), keyEquivalent: ""); i.target = self; b.submenu!.addItem(i) }
+        let fx = NSMenuItem(title: "Effects", action: nil, keyEquivalent: ""); fx.submenu = NSMenu(); m.addItem(fx)
+        for e in Effect.allCases { let i = NSMenuItem(title: e.rawValue, action: #selector(toggle(_:)), keyEquivalent: ""); i.target = self; fx.submenu!.addItem(i) }
         let l = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: ""); l.target = self; m.addItem(l)
         let q = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""); q.target = NSApp; m.addItem(q)
         return m
@@ -338,7 +397,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         slider.maxValue = Double(largest); showSize()
         for i in menu.items {
             if i.action == #selector(preset(_:)) { i.state = abs(CGFloat(i.tag) - diameter) < 1 ? .on : .off }
-            i.submenu?.items.forEach { $0.state = $0.title == backdrop.tile.rawValue ? .on : .off }
+            i.submenu?.items.forEach { $0.state = Effect(rawValue: $0.title).map(on) ?? ($0.title == backdrop.tile.rawValue) ? .on : .off }
             if i.action == #selector(toggleLogin) { i.state = SMAppService.mainApp.status == .enabled ? .on : .off }
         }
     }
@@ -415,6 +474,15 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         menu.performActionForItem(at: 0); check(show?.film.cut != nil, "choosing it again cuts it short"); check(stage!.canBecomeKey, "Escape can reach it")
         stage?.shut(); stage = nil; show = nil; smooth(false); check(window.frame == still, "the watch's window has not moved")
         check(menu.items[1].action == #selector(openGuide) && menu.items[1].target === self, "the second opens the moon guide")
+
+        let fx = menu.items.first { $0.title == "Effects" }!.submenu!, kept = Effect.allCases.map { prefs.object(forKey: $0.rawValue) }
+        for (n, e) in Effect.allCases.enumerated() {
+            let was = on(e); fx.performActionForItem(at: n); menuNeedsUpdate(menu); let flipped = on(e) != was && (fx.items[n].state == .on) == on(e); fx.performActionForItem(at: n); menuNeedsUpdate(menu)
+            check(flipped && on(e) == was && (fx.items[n].state == .on) == was, "\(e.rawValue): switches, and is ticked when on")
+        }
+        for (e, v) in zip(Effect.allCases, kept) { prefs.set(v, forKey: e.rawValue) }
+        aim(SIMD2(0.12, -0.05)); var steps = 0; while ease(1.0 / 60), steps < 600 { steps += 1 }
+        check(renderer.lean == SIMD2(0.12, -0.05) && steps > 10 && steps < 90, "leans towards the pointer and comes to rest in \(String(format: "%.1f", Double(steps) / 60)) s"); aim(.zero); while ease(1) {}; smooth(false)
 
         let box = slider.superview!, rep = box.bitmapImageRepForCachingDisplay(in: box.bounds)!
         box.cacheDisplay(in: box.bounds, to: rep); try? rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: picture))

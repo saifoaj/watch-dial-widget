@@ -11,9 +11,20 @@ static float4 bodyAt(texture2d<float> body, float2 p, float px, bool loop) {
 }
 static float3 encode(float3 c) { return saturate(select(1.055 * pow(max(c, 0.f), 1/2.4) - .055, 12.92 * c, c < .0031308)); }
 
-fragment float4 bodyF(VOut in [[stage_in]], texture2d<float> body [[texture(1)]], constant Params &P [[buffer(0)]]) {
+/// The body under the light of the hour, its lugs mirroring the lean of the watch.
+static float3 bodyLight(float2 p, float px, float4 b, texture2d<float> sun, constant Params &P) {
+    float3 room = roomAt(p, P), c = b.rgb / b.a * room; float u, v, rim;
+    if (P.sun.x > 0) c += bodyAt(sun, p, px, true).rgb / b.a * P.sun.rgb;
+    if (length_squared(P.lean.xy) > 0 && abs(p.y) < 1.72f && lugSide(p, u, v, rim) < -.004f) {
+        float s = sign(p.y) * P.lean.y * 1.5f + sign(p.x) * P.lean.x * .8f, to = saturate(v + s);
+        c = max(c + (lugLight(p, u, to, rim) - lugLight(p, u, v, rim)) * smoothstep(1.405f, 1.44f, length(p)) * room * (1 + .6f * s), .01f);
+    }
+    return c;
+}
+
+fragment float4 bodyF(VOut in [[stage_in]], texture2d<float> body [[texture(1)]], texture2d<float> sun [[texture(3)]], constant Params &P [[buffer(0)]]) {
     float4 b = bodyAt(body, in.p, fwidth(in.p.x), true) * smoothstep(1.345f, 1.360f, length(in.p)); if (b.a <= 0) return 0;      // nothing under the dial
-    float3 c = tone(b.rgb / b.a, P.exposure) + (hash(uint2(in.pos.xy)) - .5) / 255;
+    float3 c = tone(bodyLight(in.p, fwidth(in.p.x), b, sun, P), P.exposure) + (hash(uint2(in.pos.xy)) - .5) / 255;
     return float4(encode(c) * b.a, b.a);
 }
 
@@ -22,6 +33,7 @@ struct Stage { float2 centre, size; float unit, roll, dim, key; float head, rim,
 constant float2 LANDING = float2(-.715, .715);      // where the red tip stops, on the 16th
 
 fragment float4 stageF(VOut in [[stage_in]], texture2d<float> base [[texture(0)]], texture2d<float> body [[texture(1)]], texture2d<float> fine [[texture(2)]],
+                       texture2d<float> sun [[texture(3)]], texture2d<float> facet [[texture(4)]], texture2d<float> bodySun [[texture(5)]],
                        constant Params &P [[buffer(0)]], constant float *table [[buffer(1)]], constant Stage &S [[buffer(2)]]) {
     constexpr sampler smp(filter::linear, mip_filter::linear);
     float px = 1 / S.unit, dither = hash(uint2(in.pos.xy)) - .5f;
@@ -48,12 +60,13 @@ fragment float4 stageF(VOut in [[stage_in]], texture2d<float> base [[texture(0)]
     if (S.strap > 0) {
         float4 b = bodyAt(body, p, px, true);
         if (abs(p.y) < 2.05f) b = mix(bodyAt(fine, p, px, false), b, smoothstep(1.9f, 2.05f, abs(p.y)));
-        if (b.a > 0) { float3 c = b.rgb / b.a; c = tone(c * (bright + gleam * .9f + lobe * .5f) + gleam * .006f, S.exposure); out = float4(encode(c + dither / 255) * b.a, b.a) * S.strap; }
+        if (b.a > 0) { float3 c = bodyLight(p, px, b, bodySun, P); c = tone(c * (bright + gleam * .9f + lobe * .5f) + gleam * .006f, S.exposure); out = float4(encode(c + dither / 255) * b.a, b.a) * S.strap; }
     }
     if (r < VIEW) {
         float sh = .42f * exp(-pow(max(0.f, length(p - float2(0, .018f)) - 1.375f) / .028f, 2.f)); out = float4(out.rgb * (1 - sh), sh + (1 - sh) * out.a);
         float g = px / (2*VIEW);
-        float4 w = withHands(p, px, base.sample(smp, p / (2*VIEW) + .5f, gradient2d(float2(g, 0), float2(0, g))), P, table, dither + .5f);
+        float4 w = withHands(p, px, base.sample(smp, p / (2*VIEW) + .5f, gradient2d(float2(g, 0), float2(0, g))),
+                             P.sun.x > 0 ? sun.sample(smp, p / (2*VIEW) + .5f, gradient2d(float2(g, 0), float2(0, g))).rgb : float3(0), facet, P, table, dither + .5f);
         if (w.a > 0) {
             float3 c = w.rgb * (bright + gleam * .75f);
             if (r < 1.21f) c += gleam * .10f + lobe * .05f * exp((r - 1.2f) / .10f);                    // on the crystal

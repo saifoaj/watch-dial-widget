@@ -11,6 +11,12 @@ let instant: Date? = option("--time").flatMap {
     return f.date(from: $0)
 }
 
+/// `--sun 3` or `--sun -3,rising` for the light of that solar height, `--lean 0.1,0` for the watch leaning right.
+func light(_ r: Renderer, _ m: Movement, samples: Int) {
+    if let l = option("--lean")?.split(separator: ",").compactMap({ Float($0) }), l.count == 2 { r.lean = SIMD2(l[0], l[1]) }
+    guard let s = option("--sun")?.split(separator: ","), let h = Double(s[0]) else { return }
+    r.light = Daylight(height: h, rising: s.count > 1); if r.light.sunny { r.sunDial = r.bakeSun(m, side: r.light.side, samples: samples); r.sunBody = r.bakeBody(sunFrom: r.light.side) }
+}
 if let out = option("--snapshot") {
     let when = instant ?? Date()
     let size = Int(option("--size") ?? "1500")!, spp = Int(option("--spp") ?? "64")!
@@ -19,24 +25,28 @@ if let out = option("--snapshot") {
     if let e = option("--exposure") { r.exposure = Float(e)! }
     var m = Movement(when)
     if let v = option("--moon") { m.moon = Double(v)! }
-    let t1 = Date(); r.use(r.bake(m, samples: spp)); let t2 = Date()
-    writePNG(r.snapshot(m, size: size, hands: !args.contains("--no-hands")), out)
+    let t1 = Date(); r.use(r.bake(m, samples: spp)); let t2 = Date(); light(r, m, samples: spp)
+    writePNG(r.snapshot(m, size: size, hands: !args.contains("--no-hands"), asLit: true), out)
     print(String(format: "setup %.2fs  bake %.2fs  draw %.3fs", t1.timeIntervalSince(t0), t2.timeIntervalSince(t1), Date().timeIntervalSince(t2)))
     exit(0)
 }
 if let out = option("--body") {
     // the whole watch with its strap, `--size` pixels to a dial unit, `--reach` units up and down
     let r = try Renderer(resources: resources, signature: signature), m = Movement(instant ?? Date()), u = Double(option("--size") ?? "") ?? 185.5, reach = Double(option("--reach") ?? "") ?? 3.2
-    let t0 = Date(), b = r.bakeBody(samples: 64); print(String(format: "strap %.2f s", Date().timeIntervalSince(t0))); r.use(r.bake(m, samples: 128))
-    let w = Int(3.5 * u), h = Int(2 * reach * u), side = Int(2.92 * u), strap = r.bodyPicture(b, width: w, height: h, rect: SIMD4(0, 0, 1.75, Float(reach))), face = r.snapshot(m, size: side)
+    let t0 = Date(), b = r.bakeBody(samples: 64); print(String(format: "strap %.2f s", Date().timeIntervalSince(t0))); r.use(r.bake(m, samples: 128)); light(r, m, samples: 256)
+    let w = Int(3.5 * u), h = Int(2 * reach * u), side = Int(2.92 * u), strap = r.bodyPicture(b, width: w, height: h, rect: SIMD4(0, 0, 1.75, Float(reach)), asLit: true), face = r.snapshot(m, size: side, asLit: true)
     let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     c.draw(strap, in: CGRect(x: 0, y: 0, width: w, height: h)); c.draw(face, in: CGRect(x: (w - side) / 2, y: (h - side) / 2, width: side, height: side)); writePNG(c.makeImage()!, out); exit(0)
 }
+if let out = option("--track") {
+    let m = Movement(instant ?? Date()), t0 = Date(), t = Soundtrack(show: Show(demo: Quantieme(from: m.date, today: m.date), x: 1200, y: 400, unit: 120, width: 1512, height: 982, strap: true), beat: 0.05, pan: 0.5)
+    print(String(format: "sound worked out in %.0f ms", Date().timeIntervalSince(t0) * 1000)); try t.wav.write(to: URL(fileURLWithPath: out)); exit(0)
+}
 if let dir = option("--show") {
     // the show at the size of a 1512 x 982 point screen: frames at `--at 0.5,1.2`, and what every frame costs to draw
-    let r = try Renderer(resources: resources, signature: signature); var m = Movement(instant ?? Date()); r.use(r.bake(m, samples: 128)); let t0 = Date(), body = r.bakeBody(), fine = r.bakeCloseUp()
+    let r = try Renderer(resources: resources, signature: signature); var m = Movement(instant ?? Date()); r.use(r.bake(m, samples: 128)); light(r, m, samples: 128); let t0 = Date(), body = r.bakeBody(), fine = r.bakeCloseUp()
     print(String(format: "strap, both sizes: %.2f s", Date().timeIntervalSince(t0)))
-    let show = Show(demo: Quantieme(from: m.date, today: m.date), x: 186, y: 221, unit: 310 / 2.804, width: 1512, height: 982, strap: !args.contains("--bare")), wanted = (option("--at") ?? "").split(separator: ",").compactMap { Double($0) }
+    let show = Show(demo: Quantieme(from: m.date, today: m.date), x: 186, y: 221, unit: 310 / 2.804, width: 1512, height: 982, strap: !args.contains("--bare"), leanX: Double(r.lean.x), leanY: Double(r.lean.y)), wanted = (option("--at") ?? "").split(separator: ",").compactMap { Double($0) }
     var costs = [(Double, Double)](), last = m.date, i = 0, k = 0; let start = m.seconds
     while let s = show.scene(at: Double(i) / 120) {
         let t = Double(i) / 120, keep = k < wanted.count && t >= wanted[k] - 1e-6; m.seconds = start + (t * 8).rounded(.down) * 0.75

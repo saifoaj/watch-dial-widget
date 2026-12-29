@@ -14,6 +14,8 @@ struct Params {
     float hour, minute, seconds, date;
     float exposure, hideHands, sprite, dateSpan;   // dateSpan: degrees the date hand crosses during this frame
     float4 rect;                       // centre x, y, half-width, half-height; all zero = whole canvas
+    float4 ambient, sun;               // the room's light and a low sun's, rgb; sun.w: its side, 1 right, -1 left
+    float4 lean;                       // xy: how far the watch leans towards the pointer; z: 1 while only the sun is being traced
 };
 
 // ---------- shapes ----------
@@ -153,6 +155,18 @@ static float3 studio(float2 p, float3 d, constant float *table) {
     return l * float3(.996, 1, 1.004);
 }
 
+// A low sun: a broad lamp a little above the horizon, to one side. Its light adds to the studio's, so it is traced
+// once by itself and mixed in with whatever colour and strength the hour calls for.
+constant float LAMP = 14, LAMPGAIN = 5.2;
+static float3 lampAt(float side) { return normalize(float3(.84f * side, -.24f, .48f)); }
+static float lamp(float3 d, float side) { return LAMPGAIN * exp(LAMP * (dot(normalize(d), lampAt(side)) - 1)); }
+
+/// The light of the room at p. At night it is one lamp above and to the left, falling away down the watch.
+static float3 roomAt(float2 p, constant Params &P) {
+    float f = 1.62f - 1.05f * smoothstep(-1.7f, 1.9f, dot(p, float2(.42f, .91f)));
+    return P.ambient.rgb * mix(1.f, f, P.ambient.w);
+}
+
 // ---------- light transport ----------
 struct Rng { uint s; float next() { s = s * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28) + 4)) ^ s) * 277803737u; w = (w >> 22) ^ w; return float(w >> 8) / 16777216.f; } };
 
@@ -216,6 +230,7 @@ kernel void trace(texture2d<float, access::read_write> acc [[texture(0)]],
     if (P.rect.z > 0) { float2 c = abs((float2(id) + .5) * px - VIEW - P.rect.xy) - P.rect.zw - 3*px; if (max(c.x, c.y) > 0) return; }
     Rng g = { (id.x * 1973u + id.y * 9277u + P.frame * 26699u) | 1u }; g.next(); g.next();
     float4 sum = 0;
+    bool sunOnly = P.lean.z > 0; float3 there = lampAt(P.sun.w);
     for (uint i = 0; i < P.spp; i++) {
         float2 p = (float2(id) + float2(g.next(), g.next())) * px - VIEW;
         uint m = matAt(M, p);
@@ -238,18 +253,37 @@ kernel void trace(texture2d<float, access::read_write> acc [[texture(0)]],
                 float2 u = rot(o.xy, 45) * 150;
                 nn = normalize(n + float3((sin(u.x * PI) * .010) + (vnoise(o.xy * 520) - .5) * .05, (sin(u.y * PI) * .010) + (vnoise(o.xy * 520 + 77) - .5) * .05, 0));
             }
-            bool metallic = k.metal > .01; float3 d; float pick = g.next(), spec = metallic ? k.metal : (k.coat > 0 ? .3f : 0.f);
-            if (pick < spec) { d = gloss(nn, k.rough, g); T *= metallic ? k.base : float3(k.coat / spec); if (dot(d, n) < .01) d = normalize(d + n * (.02 - dot(d, n))); }
+            bool metallic = k.metal > .01, mirrored = false; float3 d; float pick = g.next(), spec = metallic ? k.metal : (k.coat > 0 ? .3f : 0.f);
+            if (pick < spec) { mirrored = true; d = gloss(nn, k.rough, g); T *= metallic ? k.base : float3(k.coat / spec); if (dot(d, n) < .01) d = normalize(d + n * (.02 - dot(d, n))); }
             else { d = cosine(nn, g); T *= metallic ? k.base : k.base / (1 - spec); }
             float3 hit;
+            if (sunOnly) {
+                if (!mirrored) {            // aim at the lamp instead of waiting to hit it by chance
+                    float w = 1 + log(max(g.next(), 1e-6f)) / LAMP, a = 2*PI*g.next(); float3 l = basis(there) * float3(sqrt(max(0.f, 1 - w*w)) * float2(cos(a), sin(a)), w);
+                    if (l.z > .015f && dot(l, nn) > 0 && !march(H, o, l, g, hit)) L += T * dot(l, nn) * 2 / LAMP * LAMPGAIN;
+                }
+                if (!march(H, o, d, g, hit)) { if (mirrored) L += T * lamp(d, P.sun.w); break; }
+                if (b == 2) break;
+            } else {
             if (!march(H, o, d, g, hit)) { L += T * studio(o.xy, d, table); break; }
             if (b == 2) { L += T * .10; break; }
+            }
             m = matAt(M, hit.xy); if (m == OUTSIDE) break;
             o = float3(hit.xy, heightAt(H, hit.xy) + .0008); n = normalAt(H, hit.xy);
         }
         sum += float4(min(L, 6.f), 1);
     }
     acc.write(acc.read(id) + float4(sum.rgb, sum.a) / float(P.spp), id);
+}
+
+/// Which way the polished parts face, so that their reflections can move: normal and coverage, and where the dial is sunray-brushed.
+kernel void facets(texture2d<float> H [[texture(0)]], texture2d<uint> M [[texture(1)]], texture2d<float, access::write> out [[texture(2)]], uint2 id [[thread_position_in_grid]]) {
+    float px = 2*VIEW / out.get_width(); float4 sum = 0;
+    for (int i = 0; i < 4; i++) {
+        float2 p = (float2(id) + float2(i & 1, i >> 1) * .5f + .25f) * px - VIEW; uint m = matAt(M, p);
+        if (m == STEEL) sum += float4(normalAt(H, p).xy, 1, 0); else if (m == DIAL) sum.w += 1;
+    }
+    out.write(sum / 4, id);
 }
 
 // ---------- hands, lit live ----------
@@ -341,17 +375,17 @@ static float shade(float2 p, float z, int level, constant Params &P, float dithe
 }
 
 static float3 handColour(Hand k, float2 p, float z, int level, constant Params &P, constant float *table, float dither) {
-    float3 c = 0; const int N = 64;
+    float3 c = 0, v = normalize(float3(-P.lean.xy, 1)); float low = 0; const int N = 64; bool sunny = P.sun.x > 0;
     for (int i = 0; i < N; i++) {
         float u = (i + .5) / N, a = i * 2.39996;
         float3 h; float rr = k.rough * k.rough; float ct = sqrt((1-u)/(1+(rr*rr-1)*u)), st = sqrt(max(0.f,1-ct*ct));
         h = basis(k.n) * float3(st*cos(a), st*sin(a), ct);
-        float3 d = 2*h.z*h - float3(0,0,1);
+        float3 d = 2*dot(h, v)*h - v;
         if (!k.metal) { float r = sqrt(u); d = basis(k.n) * float3(r*cos(a), r*sin(a), sqrt(1-u)); }
-        c += studio(p, d, table);
+        c += studio(p, d, table); if (sunny) low += lamp(d, P.sun.w);
     }
     float occ = shade(p, z, level, P, dither);
-    return c / N * k.base * mix(.30, 1., occ);
+    return (c * roomAt(p, P) * mix(.30, 1., occ) + low * P.sun.rgb * .55f) / N * k.base;
 }
 
 static float3 tone(float3 c, float e) { c *= e; float3 k = max(c - .82, 0.f); return min(c, .82) + .18 * (1 - exp(-k / .18)); }
@@ -376,14 +410,38 @@ static float4 spriteOf(int id, float2 p, float px, constant Params &P, constant 
 }
 
 /// The baked dial `b` at p with the live hands over it: linear light, and the watch's own coverage.
-static float4 withHands(float2 p, float px, float4 b, constant Params &P, constant float *table, float dither) {
-    float3 c = b.rgb / max(b.a, 1e-4f);
-    float r = length(p);
+/// `sun` is the same dial under the low sun alone, `facets` which way its polished parts face.
+static float4 withHands(float2 p, float px, float4 b, float3 sun, texture2d<float> facets, constant Params &P, constant float *table, float dither) {
+    float3 c = b.rgb / max(b.a, 1e-4f) * roomAt(p, P) + sun / max(b.a, 1e-4f) * P.sun.rgb;
+    float r = length(p); float2 lean = P.lean.xy; float far = length(lean); constexpr sampler smp(filter::linear, mip_filter::linear);
+    if (far > 1e-4f) {
+        // Polished steel that mirrors the studio unobstructed is lit again for the new angle. Hidden or tightly curved parts keep the baked light.
+        float turn = abs(fract(atan2(p.x, -p.y) / (.5f * PI) + 4) - .5f); bool bezel = r > 1.24f;
+        float flat_ = bezel ? smoothstep(1.2525f, 1.2610f, r) * smoothstep(1.3560f, 1.3500f, r) : r > .66f && r < .945f && turn < .30f ? 1.f : 0.f;     // the bezel and the eight markers
+        if (flat_ > 0) {
+            float3 v = normalize(float3(-lean, 1)); float now = 0, up = 0, low = 0, cover = 0; const int N = 9; float spread = bezel ? .010f : .022f;
+            for (int i = 0; i < N; i++) {              // nine points across the pixel, each with its own facet
+                float2 w = fract(float2(.7549f, .5698f) * (i + .5f)) - .5f; float a = i * 2.39996f; float4 f = facets.sample(smp, (p + w * px) / (2*VIEW) + .5f, level(0)); if (f.z < .5f) continue;
+                float2 n2 = f.xy / f.z + spread * sqrt((i + .5f) / N) * float2(cos(a), sin(a)); float3 m = normalize(float3(n2, sqrt(max(.05f, 1 - dot(n2, n2))))), d = 2 * dot(m, v) * m - v, e = 2 * m.z * m - float3(0, 0, 1);
+                cover += 1; now += studio(p, d, table).y; up += studio(p, e, table).y; if (P.sun.x > 0) low += lamp(d, P.sun.w);
+            }
+            if (cover > 0) {
+                float k = .93f / cover, seen = b.g / max(b.a, 1e-4f), clear = bezel ? 1.f : 1 - smoothstep(.25f, .55f, abs(seen - up * k) * cover / N);
+                // swap the steel's share of the pixel; whatever else it covers keeps its light
+                float3 was = up * k * roomAt(p, P), lit = now * k * roomAt(p, P) + min(low * k, 6.f) * P.sun.rgb; float share = cover / N * flat_ * clear * smoothstep(0.f, .025f, far);
+                c = bezel ? mix(c, lit, share) : max(c + (lit - was) * share, .012f * P.ambient.rgb);
+            }
+        }
+        // the brushed rays light up in two wedges across the lean
+        float brushed = facets.sample(smp, p / (2*VIEW) + .5f, gradient2d(float2(px / (2*VIEW), 0), float2(0, px / (2*VIEW)))).w;
+        if (brushed > 0) { float along = dot(p / max(r, .05f), lean) / .10f; c *= 1 - brushed * .20f * (1 - exp(-along * along)) * smoothstep(0.f, .3f, r) + brushed * .35f * far; }
+    }
     if (r < 1.2 && P.hideHands == 0) {
         c *= mix(.16, 1., shade(p, 0, 0, P, dither));
         #define OVER(K, Z, L) { Hand k = K; float a = saturate(.5 - k.d / px); if (a > 0) c = mix(c, handColour(k, p, Z, L, P, table, dither), a); }
-        OVER(smallSeconds(p, P.seconds), Z_SEC, 1)
-        if (P.dateSpan < .25) OVER(dateHand(p, P.date), Z_DATE, 2)
+        #define UP(Z) (p - lean * Z)
+        OVER(smallSeconds(UP(Z_SEC), P.seconds), Z_SEC, 1)
+        if (P.dateSpan < .25) OVER(dateHand(UP(Z_DATE), P.date), Z_DATE, 2)
         else if (r < 1.10 && inSweep(p, px, P)) {               // too fast to freeze: spread the hand over the arc it crosses in this frame
             const int N = 40; float cover = 0, best = 0; float3 base = 0; Hand hand = dateHand(p, P.date);
             for (int i = 0; i < N; i++) {
@@ -393,19 +451,23 @@ static float4 withHands(float2 p, float px, float4 b, constant Params &P, consta
             if (cover > 0) { hand.base = base / cover; c = mix(c, handColour(hand, p, Z_DATE, 2, P, table, dither), cover / N); }
         }
         #define FLANK(D, G) c = mix(c, float3(G), .85f * saturate(.5 - (D) / px));
-        FLANK(dauphine(p - float2(0, .0032), P.hour, .655, .080, .165, .080, .340).d, .10)
-        OVER(dauphine(p, P.hour, .655, .080, .165, .080, .340, px), Z_HOUR, 3)
-        FLANK(dauphine(p - float2(0, .0032), P.minute, .982, .076, .152, .094, .508).d, .07)
-        OVER(dauphine(p, P.minute, .982, .076, .152, .094, .508, px), Z_MIN, 4)
-        float cd = cap(p);
-        { Hand k; k.d = cd; k.n = normalize(float3(p / .0285 * .30 * smoothstep(.1f, 1.f, length(p) / .0285f), 1)); k.base = .96; k.rough = .24; k.metal = true;
+        FLANK(dauphine(UP(Z_HOUR) - float2(0, .0032), P.hour, .655, .080, .165, .080, .340).d, .10)
+        OVER(dauphine(UP(Z_HOUR), P.hour, .655, .080, .165, .080, .340, px), Z_HOUR, 3)
+        FLANK(dauphine(UP(Z_MIN) - float2(0, .0032), P.minute, .982, .076, .152, .094, .508).d, .07)
+        OVER(dauphine(UP(Z_MIN), P.minute, .982, .076, .152, .094, .508, px), Z_MIN, 4)
+        float2 top = UP(Z_CAP); float cd = cap(top);
+        { Hand k; k.d = cd; k.n = normalize(float3(top / .0285 * .30 * smoothstep(.1f, 1.f, length(top) / .0285f), 1)); k.base = .96; k.rough = .24; k.metal = true;
           float ring = saturate(.5 - (cd - .0022f) / px); c = mix(c, c * .42, ring);
           float a = saturate(.5 - cd / px); if (a > 0) c = mix(c, handColour(k, p, Z_CAP, 5, P, table, dither), a); }
+    }
+    if (far > 1e-4f && r < 1.205f) {          // and a breath of reflection slides over the crystal
+        float2 to = lean / far; float edge = length(p + to * .34f);
+        c += P.ambient.rgb * far * .42f * smoothstep(1.02f, 1.34f, edge) * smoothstep(1.205f, 1.17f, r);
     }
     return float4(c, b.a);
 }
 
-fragment float4 quadF(VOut in [[stage_in]], texture2d<float> base [[texture(0)]],
+fragment float4 quadF(VOut in [[stage_in]], texture2d<float> base [[texture(0)]], texture2d<float> sun [[texture(3)]], texture2d<float> facet [[texture(4)]],
                       constant Params &P [[buffer(0)]], constant float *table [[buffer(1)]]) {
     constexpr sampler smp(filter::linear, mip_filter::linear);
     float2 p = in.p; float px = fwidth(p.x);
@@ -414,7 +476,7 @@ fragment float4 quadF(VOut in [[stage_in]], texture2d<float> base [[texture(0)]]
         return float4(saturate(select(1.055 * pow(max(c, 0.f), 1/2.4) - .055, 12.92 * c, c < .0031308)) * s.a, s.a);
     }
     float dither = hash(uint2(in.pos.xy));
-    float4 w = withHands(p, px, base.sample(smp, p / (2*VIEW) + .5), P, table, dither); float3 c = w.rgb;
+    float4 w = withHands(p, px, base.sample(smp, p / (2*VIEW) + .5), P.sun.x > 0 ? sun.sample(smp, p / (2*VIEW) + .5).rgb : float3(0), facet, P, table, dither); float3 c = w.rgb;
     c = tone(c, P.exposure) + (dither - .5) / 255;
     float alpha = w.a;
     // soft contact shadow on the desktop

@@ -75,6 +75,33 @@ for strap in [true, false] {
     check(stride(from: 0, to: Show.length, by: 0.1).allSatisfy { let s = quiet.scene(at: $0)!; return s.x == 186 && s.unit == 110 && s.flash == 0 && s.sparks < 0 }, "with Reduce Motion the watch stays where it is")
 }
 
+print("the light of the hour")
+let tab = "# comment\nAE\t+2518+05518\tAsia/Dubai\nGB\t+513030-0000731\tEurope/London\nAR\t-3436-05827\tAmerica/Argentina/Buenos_Aires\n"
+let dubai = Daylight.place(zone: TimeZone(identifier: "Asia/Dubai")!, list: tab), london = Daylight.place(zone: TimeZone(identifier: "Europe/London")!, list: tab), south = Daylight.place(zone: TimeZone(identifier: "America/Argentina/Buenos_Aires")!, list: tab)
+check(near(dubai.latitude, 25.3, 0.001) && near(dubai.longitude, 55.3, 0.001) && near(london.latitude, 51.5083, 0.001) && near(london.longitude, -0.1253, 0.001) && near(south.latitude, -34.6, 0.001) && near(south.longitude, -58.45, 0.001), "reads a zone's city from the system's list")
+check(near(Daylight.place(zone: TimeZone(secondsFromGMT: 14400)!, list: nil).longitude, 60, 0.001), "and makes do without one")
+/// First moment after `t` at which the sun crosses the horizon as almanacs count it, 50 minutes of arc below.
+func crossing(_ t: Date, _ p: Daylight.Place, rising: Bool) -> Date { var x = t; while !(Daylight.sun(at: x, p).rising == rising && (Daylight.sun(at: x, p).height > -0.833) == rising) { x += 20 }; return x }
+func utc(_ y: Int, _ mo: Int, _ d: Int, _ h: Int, _ mi: Int) -> Date { var c = DateComponents(); (c.year, c.month, c.day, c.hour, c.minute) = (y, mo, d, h, mi); var g = Calendar(identifier: .gregorian); g.timeZone = TimeZone(secondsFromGMT: 0)!; return g.date(from: c)! }
+for (name, from, place, up, want) in [("London, midsummer sunrise 04:43 BST", utc(2026, 6, 21, 1, 0), london, true, utc(2026, 6, 21, 3, 43)), ("London, midsummer sunset 21:21 BST", utc(2026, 6, 21, 12, 30), london, false, utc(2026, 6, 21, 20, 21)),
+                                      ("London, midwinter sunrise 08:04", utc(2026, 12, 21, 2, 0), london, true, utc(2026, 12, 21, 8, 4)), ("London, midwinter sunset 15:53", utc(2026, 12, 21, 12, 30), london, false, utc(2026, 12, 21, 15, 53))] {
+    let off = crossing(from, place, rising: up).timeIntervalSince(want) / 60; check(abs(off) < 3, "\(name): \(String(format: "%.1f", off)) min off")
+}
+let dawn = crossing(utc(2026, 12, 29, 22, 0), dubai, rising: true), dusk = crossing(utc(2026, 12, 30, 9, 0), dubai, rising: false), clockTime = DateFormatter(); clockTime.timeZone = TimeZone(identifier: "Asia/Dubai"); clockTime.dateFormat = "HH:mm"
+print("        Dubai, 30 Dec 2026: the sun rises \(clockTime.string(from: dawn)) and sets \(clockTime.string(from: dusk))")
+var before = Daylight(height: -40, rising: false), smoothLight = true
+for h in stride(from: -40.0, through: 80, by: 0.05) { let l = Daylight(height: h, rising: false); let a = l.ambient - before.ambient, b = l.sun - before.sun; if max(abs(a.x), abs(a.y), abs(a.z), abs(b.x), abs(b.y), abs(b.z), abs(l.night - before.night)) > 0.02 { smoothLight = false }; before = l }
+check(smoothLight && Daylight(height: 40, rising: true) == { var d = Daylight(); d.side = -1; return d }() && !Daylight(height: -20, rising: false).sunny && Daylight(height: 2, rising: true).side == -1, "changes without steps; full daylight is the studio's; mornings light the left side, evenings the right")
+
+print("the sound of the show")
+let film = Show(demo: Quantieme(from: 270, today: 270), x: 1200, y: 400, unit: 120, width: 1512, height: 982, strap: true), track = Soundtrack(show: film, beat: 0.05, pan: 0.5)
+func level(_ a: Double, _ b: Double) -> Float { let r = Int(a * Soundtrack.rate)..<Int(b * Soundtrack.rate); return max(track.left[r].map { abs($0) }.max()!, track.right[r].map { abs($0) }.max()!) }
+let loudest = track.left.indices.max { abs(track.left[$0]) < abs(track.left[$1]) }!
+check(near(Double(loudest) / Soundtrack.rate, Show.leapEnd, 0.012), "the loudest moment is the hand landing on the 16th, within \(Int(abs(Double(loudest) / Soundtrack.rate - Show.leapEnd) * 1000)) ms")
+check(level(0, Show.length + 1.19) <= 0.701 && level(Show.length + 1.1, Show.length + 1.19) < 0.002 && level(0, 0.2) == 0, "never clips, and starts and ends in silence")
+check(Soundtrack.days.enumerated().allSatisfy { i, t in level(t, t + 0.004) > 3 * level(t - 0.012, t - 0.001) && near(film.demo.angle(at: t - Show.lead)! , 360 + 9 * Double(i + 1), 0.6) }, "a click for each of the 15 days, as the hand arrives on it")
+let held = Show.lead + Quantieme.leapStart; check(level(held - 0.15, held - 0.01) < 0.012 && level(held, held + 0.004) > 0.05, "the movement holds its breath before the leap")
+
 print("phone schedule")
 for start in [at(2026, 12, 29, 21, 40, 7), at(2027, 1, 14, 9, 12), at(2027, 2, 28, 23, 58, 30)] {
     let e = Schedule.moments(from: start, days: 2, calendar: cal); var worst = 0.0, same = true, k = 0

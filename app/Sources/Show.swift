@@ -7,11 +7,12 @@ struct Scene {
     var key = 1.0, head = 0.0, rim = 0.0, sweep = -4.0      // dial light, light running round the bezel, light crossing the dial
     var focus = 0.0, flash = 0.0, trail = 0.0, ripple = -1.0, sparks = -1.0
     var strap = 1.0, hand = 0.0
+    var leanX = 0.0, leanY = 0.0, day = 1.0       // the watch's own lean, and how much of the desktop's daylight is on it
 
     static func mix(_ a: Scene, _ b: Scene, _ k: Double) -> Scene {
         func m(_ p: KeyPath<Scene, Double>) -> Double { a[keyPath: p] + (b[keyPath: p] - a[keyPath: p]) * k }
         return Scene(x: m(\.x), y: m(\.y), unit: a.unit * pow(b.unit / a.unit, k), roll: m(\.roll), blur: m(\.blur), dim: m(\.dim), key: m(\.key), head: a.head, rim: m(\.rim), sweep: k > 0 && a.sweep > 3.9 ? a.sweep : m(\.sweep),
-                     focus: m(\.focus), flash: a.flash * (1 - k), trail: a.trail * (1 - k), ripple: -1, sparks: -1, strap: m(\.strap), hand: a.hand)
+                     focus: m(\.focus), flash: a.flash * (1 - k), trail: a.trail * (1 - k), ripple: -1, sparks: -1, strap: m(\.strap), hand: a.hand, leanX: m(\.leanX), leanY: m(\.leanY), day: m(\.day))
     }
 }
 
@@ -30,9 +31,9 @@ struct Show {
     static let leapEnd = lead + Quantieme.leapStart + Quantieme.leap
     static let escape = 0.85
 
-    init(demo: Quantieme, x: Double, y: Double, unit: Double, width: Double, height: Double, strap: Bool) {
+    init(demo: Quantieme, x: Double, y: Double, unit: Double, width: Double, height: Double, strap: Bool, leanX: Double = 0, leanY: Double = 0) {
         self.demo = demo; self.width = width; self.height = height; self.strap = strap
-        home = Scene(x: x, y: y, unit: unit, strap: strap ? 1 : 0, hand: demo.today)
+        home = Scene(x: x, y: y, unit: unit, strap: strap ? 1 : 0, hand: demo.today, leanX: leanX, leanY: leanY)
     }
 
     private static func smooth(_ x: Double) -> Double { let t = min(1, max(0, x)); return t * t * (3 - 2 * t) }
@@ -59,6 +60,11 @@ struct Show {
         o.x = home.x + (width / 2 - home.x) * away; o.y = home.y + (height / 2 - home.y) * away - 0.62 * o.unit * push
         o.roll = -7 * sin(.pi * rise) + 5 * sin(.pi * back)
         o.blur = s(t / 0.7) * (1 - s((q - Q.length + 0.35) / 0.8)); o.dim = s((t - 0.2) / 1.05) * (1 - s((q - Q.length + 0.55) / 0.95))
+        // it leans as it flies and sways a little under the lights, so the steel stays alive; the leap knocks it
+        let sway = away * (1 - 0.45 * push), knock = x >= 0 ? exp(-6 * x) * cos(2 * .pi * 5 * x) : 0
+        o.leanX = home.leanX * (1 - away) + sway * 0.10 * sin(1.15 * t - 0.6) + (width / 2 - home.x) / width * 0.34 * sin(.pi * rise) - 0.05 * knock
+        o.leanY = home.leanY * (1 - away) + sway * 0.07 * cos(0.85 * t) - 0.05 * knock
+        o.day = (1 - s((t - 0.5) / 0.9)) + s((q - Q.length + 0.6) / 0.9)
         // lights out as it arrives, then one light round the bezel and one across the dial
         o.key = 1 - 0.996 * s((t - 0.55) / 0.8) * (1 - s((t - 3.2) / 0.1))
         o.head = 1.3 * s((t - 1.15) / 1.25); o.rim = s((t - 1.1) / 0.25) * (1 - s((t - 2.35) / 0.6)); o.sweep = -4 + 8 * min(1, max(0, (t - 1.7) / 1.3))

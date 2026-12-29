@@ -24,6 +24,15 @@ or endorsed by any watchmaker.
   Escape to skip. With Reduce Motion on, the watch stays where it is. The menu also opens a
   guide that shows, step by step, how to bring the moon phase of the real watch back into step, with
   the exact number of presses.
+- The film has sound: a click as the hand reaches each day, the movement's eight beats a second coming up as
+  the camera closes in, a held breath, and a hard steel clack as the hand lands on the 16th. It is worked out
+  from the film's own timeline (`app/Sources/Soundtrack.swift`); nothing is recorded.
+- The light follows the day. The height of the sun is worked out for the city of the Mac's time zone, offline
+  and without asking for its location. A low sun catches the steel from the left in the morning and from the
+  right in the evening, and at night one cool lamp is left. In the middle of the day it is the plain studio.
+- The watch leans a few degrees towards the pointer, so the reflections slide over the steel, the brushed
+  dial flares and the hands shift against the dial. With Reduce Motion on it keeps still.
+- Right-click > Effects switches the sound, the light and the reflections off one by one.
 - At midnight after the 15th the hand makes the same leap. On other nights it creeps over in under
   three hours, as the maker's manual says. The manual also gives the leap itself most of an hour;
   the clock follows how the real watch looks instead.
@@ -34,7 +43,7 @@ Build with Apple's Command Line Tools (Xcode is not needed), then open the app i
 app/build.sh
 ```
 
-Check the time, calendar and moon logic:
+Check the time, calendar, moon, sun and sound logic:
 
 ```bash
 app/test.sh
