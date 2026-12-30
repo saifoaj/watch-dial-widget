@@ -4,15 +4,18 @@ import CoreText
 /// What is written on the back of the owner's own watch, and the shape of its rotor. Part of the personal signature file, never in git.
 struct Inscription: Decodable {
     struct Line: Decodable {
-        /// `text`, or with none the maker's name, `scale` times its size on the dial.
-        let text: String?, font: String?, cap: CGFloat?, scale: CGFloat?
+        /// `text`, or with none the maker's `name`, `scale` times its size and centred on `middle`.
+        let text: String?, font: String?, cap: CGFloat?, scale: CGFloat?, middle: CGFloat?
         /// Along a circle, in degrees clockwise from 12 from the first letter to the last, or straight and centred `at` a point of the movement.
         let radius: CGFloat?, from: CGFloat?, to: CGFloat?, at: [CGFloat]?
         /// `raised`, `engraved` or `gilt`; `frame` draws a box round it.
-        let on: String, frame: Bool?, flourish: Bool?
+        let on: String, frame: Bool?
     }
+    /// The maker's name as it is cut into the case: letters set `from` one place `to` another along their foot, and what is drawn with a pen in one go,
+    /// the first letter, the line under the name and the loops at its ends, as points "along,down,width".
+    struct Name: Decodable { let runs: [Signature.Run], from: CGFloat, to: CGFloat, pen: [String] }
     struct Seal: Decodable { let above: String, below: String, angle: CGFloat, radius: CGFloat }
-    let lines: [Line], seal: Seal?
+    let lines: [Line], seal: Seal?, name: Name?
     /// The openings of the rotor, as paths in the movement's own measure.
     let windows: [String]?
 }
@@ -33,6 +36,8 @@ struct Works {
     static let step: CGFloat = 0.0012, middle = CGPoint(x: 825, y: 885)
     /// The balance: its middle and radius, in dial units, and how high it swings.
     static let balance = SIMD2<Float>(0.0564, 0.4680), wheel = SIMD2<Float>(0.3096, 0.0540)
+    /// The two sunk plates of the case back, above and below: from here to there out from the middle.
+    static let plate: ClosedRange<CGFloat> = 1.062...1.250
     private(set) var stamps: [Stamp] = [], lines: [SIMD4<Float>] = []
     private var over = false
 
@@ -192,7 +197,7 @@ struct Works {
             func arc(_ grow: CGFloat) -> CGPath {
                 let p = CGMutablePath(), g = grow, turn: CGFloat = low ? .pi : 0
                 func on(_ r: CGFloat, _ d: CGFloat) -> CGPoint { let a = d * .pi / 180 + turn; return CGPoint(x: sin(a) * r, y: -cos(a) * r) }
-                let k = g * 46, o = 1.250 + g, i = 1.062 - g
+                let k = g * 46, o = Self.plate.upperBound + g, i = Self.plate.lowerBound - g
                 p.move(to: on(i, -44.0 - k)); for d in stride(from: -44.0 - k, through: 44.0 + k, by: 2) { p.addLine(to: on(i, d)) }; p.addLine(to: on(i, 44 + k)); p.addLine(to: on(1.163 + g * 0.4, 44.2 + k)); p.addQuadCurve(to: on(o, 36.2 + k * 0.5), control: on(1.186 + g, 38.6 + k * 0.6))
                 for d in stride(from: 36.0 + k * 0.5, through: -36.0 - k * 0.5, by: -2) { p.addLine(to: on(o, d)) }; p.addLine(to: on(o, -36.2 - k * 0.5)); p.addQuadCurve(to: on(1.163 + g * 0.4, -44.2 - k), control: on(1.186 + g, -38.6 - k * 0.6)); p.closeSubpath(); return p
             }
@@ -223,24 +228,41 @@ struct Works {
     }
 
     /// A line of writing as outlines.
-    private static func writing(_ l: Inscription.Line, _ s: Signature?) -> CGPath? {
+    static func writing(_ l: Inscription.Line, _ s: Signature?) -> CGPath? {
         var g: [Artwork.Glyph] = []
         func size(_ font: String, cap: CGFloat) -> CGFloat { let f = CTFontCreateWithName(font as CFString, 1000, nil); return cap * 1000 / CTFontGetCapHeight(f) }
-        if let t = l.text { let f = l.font ?? "TimesNewRomanPSMT"; g = Artwork.glyphs(t, font: f, size: size(f, cap: l.cap ?? 0.05)) }
-        else if let s { for r in s.runs { g += Artwork.glyphs(r.text, font: s.font, size: size(s.font, cap: r.cap * (l.scale ?? 1))) } } else { return nil }
+        if l.text == nil { return named(l, s, size) }
+        let f = l.font ?? "TimesNewRomanPSMT"; g = Artwork.glyphs(l.text!, font: f, size: size(f, cap: l.cap ?? 0.05))
         if let a = l.at { var t = CGAffineTransform(translationX: Self.at(a[0], a[1]).x, y: Self.at(a[0], a[1]).y); return Artwork.line(g).copy(using: &t) }
         guard let r = l.radius, let a = l.from, let b = l.to else { return nil }
-        let out = CGMutablePath(), top = b > a
-        out.addPath(top ? Artwork.topArc(g, radius: r, from: a, to: b) : Artwork.bottomArc(g, radius: r, from: a, to: b))
-        if l.flourish == true {                                  // the line under it, curled up at both ends
-            let k = l.scale ?? 1, down = 0.040 * k * (top ? -1 : 1), over = 0.0115 * k / r * 180 / .pi * (top ? 1 : -1), p = CGMutablePath(), w: CGFloat = 0.0070 * k
-            func on(_ rise: CGFloat, _ d: CGFloat) -> CGPoint { let t = d * .pi / 180; return CGPoint(x: sin(t) * (r + rise), y: -cos(t) * (r + rise)) }
-            let up = -down * 0.9, n = 48; p.move(to: on(down + up * 1.35, a - over * 0.3)); p.addCurve(to: on(down + up * 0.5, a - over * 1.5), control1: on(down + up * 2.2, a - over * 1.1), control2: on(down + up * 1.6, a - over * 2.2)); p.addQuadCurve(to: on(down, a + over * 1.1), control: on(down + up * 0.05, a - over * 0.6))
-            for i in 0...n { p.addLine(to: on(down, a + over * 1.1 + (b - a - over * 2.2) * CGFloat(i) / CGFloat(n))) }
-            p.addQuadCurve(to: on(down + up * 0.5, b + over * 1.5), control: on(down + up * 0.05, b + over * 0.6)); p.addCurve(to: on(down + up * 1.35, b + over * 0.3), control1: on(down + up * 1.6, b + over * 2.2), control2: on(down + up * 2.2, b + over * 1.1))
-            out.addPath(p.copy(strokingWithWidth: w, lineCap: .round, lineJoin: .round, miterLimit: 2))
-        }
-        return out
+        return b > a ? Artwork.topArc(g, radius: r, from: a, to: b) : Artwork.bottomArc(g, radius: r, from: a, to: b)
+    }
+    /// The maker's name, bent round a circle.
+    private static func named(_ l: Inscription.Line, _ s: Signature?, _ size: (String, CGFloat) -> CGFloat) -> CGPath? {
+        guard let s, let name = s.back?.name, let r = l.radius, let middle = l.middle else { return nil }
+        let k = l.scale ?? 1, top = cos(middle * .pi / 180) > 0, way: CGFloat = top ? 1 : -1; func along(_ u: CGFloat) -> CGFloat { middle + way * u * k / r * 180 / .pi }
+        let g = name.runs.flatMap { Artwork.glyphs($0.text, font: s.font, size: size(s.font, $0.cap * k)) }
+        let letters = top ? Artwork.topArc(g, radius: r, from: along(name.from), to: along(name.to)) : Artwork.bottomArc(g, radius: r, from: along(name.from), to: along(name.to))
+        return name.pen.map { stroke($0) { u, v in let a = along(u) * .pi / 180, q = r - way * v * k; return CGPoint(x: sin(a) * q, y: -cos(a) * q) } width: { $0 * k } }.reduce(letters) { $0.union($1, using: .winding) }
+    }
+    /// How near to the middle and how far from it an outline comes.
+    static func reach(_ p: CGPath) -> ClosedRange<CGFloat> { let r = pieces(p).map { hypot(CGFloat($0.x), CGFloat($0.y)) }; return (r.min() ?? 0)...(r.max() ?? 0) }
+    /// The mark of a pen that presses harder and softer, through points "x,y,width".
+    static func stroke(_ points: String, fine: Int = 14, place: (CGFloat, CGFloat) -> CGPoint, width: (CGFloat) -> CGFloat) -> CGPath {
+        let v = points.split(separator: " ").map { $0.split(separator: ",").map { CGFloat(Double($0)!) } }, n = v.count, p = CGMutablePath(); var dots: [(CGPoint, CGFloat)] = []
+        for i in 0..<n - 1 { for j in 0..<(i == n - 2 ? fine + 1 : fine) {
+            let t = CGFloat(j) / CGFloat(fine); func at(_ c: Int) -> CGFloat {          // a smooth curve through them all, however far apart they are
+                func pt(_ m: Int) -> [CGFloat] { v[min(max(m, 0), n - 1)] }; func gap(_ a: Int) -> CGFloat { max(hypot(pt(a + 1)[0] - pt(a)[0], pt(a + 1)[1] - pt(a)[1]).squareRoot(), 1e-4) }
+                let (a, b, c0, d) = (pt(i - 1)[c], pt(i)[c], pt(i + 1)[c], pt(i + 2)[c]), (g0, g1, g2) = (i == 0 ? gap(i) : gap(i - 1), gap(i), i == n - 2 ? gap(i) : gap(i + 1))
+                let m1 = g1 * ((b - a) / g0 - (c0 - a) / (g0 + g1) + (c0 - b) / g1), m2 = g1 * ((c0 - b) / g1 - (d - b) / (g1 + g2) + (d - c0) / g2)
+                return (2*t*t*t - 3*t*t + 1) * b + (t*t*t - 2*t*t + t) * m1 + (3*t*t - 2*t*t*t) * c0 + (t*t*t - t*t) * m2
+            }
+            dots.append((place(at(0), at(1)), width(max(at(2), 0.002)) / 2))
+        } }
+        func add(_ q: [CGPoint]) { let area = q.indices.reduce(CGFloat(0)) { let a = q[$1], b = q[($1 + 1) % q.count]; return $0 + a.x * b.y - b.x * a.y }; p.addLines(between: area < 0 ? q.reversed() : q); p.closeSubpath() }          // all the same way round
+        for (c, r) in dots { add((0..<20).map { let a = CGFloat($0) * .pi / 10; return CGPoint(x: c.x + cos(a) * r, y: c.y + sin(a) * r) }) }
+        for ((a, r), (b, q)) in zip(dots, dots.dropFirst()) { let d = hypot(b.x - a.x, b.y - a.y); if d < 1e-7 { continue }; let x = -(b.y - a.y) / d, y = (b.x - a.x) / d; add([CGPoint(x: a.x + x * r, y: a.y + y * r), CGPoint(x: b.x + x * q, y: b.y + y * q), CGPoint(x: b.x - x * q, y: b.y - y * q), CGPoint(x: a.x - x * r, y: a.y - y * r)]) }
+        return p.normalized(using: .winding)
     }
 
     // MARK: the rotor

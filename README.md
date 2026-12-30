@@ -5,6 +5,10 @@ A personal project: my own watch dial, rebuilt as a working clock for my Mac and
 It is made for one watch and one person. It is not a product, and it is not affiliated with
 or endorsed by any watchmaker.
 
+[<img src="docs/demo.jpg" width="320" alt="The watch on a Mac desktop, tilting as it is dragged">](docs/demo.mp4)
+
+[Watch the demo](docs/demo.mp4) (42 seconds, with sound).
+
 ## The Mac clock
 
 - The dial is modelled as real relief (applied numerals, faceted markers, windows, bezel) and lit
@@ -88,7 +92,8 @@ With a free account Apple lets the installation run for seven days; run the scri
 ## Branding
 
 The dial is drawn **without a maker's name or emblem**. The app can read an optional signature
-from `personal/`, which is ignored by git, so nothing of that kind belongs in this repository.
+from `personal/`, which is ignored by git. The one exception in this repository is the demo above: it
+shows my own copy, with the name that is on my watch.
 
 ## Earlier probes
 

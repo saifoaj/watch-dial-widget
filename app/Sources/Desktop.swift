@@ -68,7 +68,9 @@ final class StrapWindow: NSWindow {
         guard let front, let rear, let d = view.metal.nextDrawable() else { return }
         renderer.drawTurn(m, date: date, b, at, Renderer.Sides(front: front.light, frontSun: renderer.sunBody, behind: rear.light, behindSun: rear.side == renderer.light.side ? rear.sun : nil), angle: angle, disc: disc, to: d.texture, present: d, rect: rect)
     }
-    func paint() {
+    /// Draws it anew. While a strap is being changed only the change draws, frame by frame, or its last frame could pass unnoticed and it would never be over.
+    func paint() { if change == nil { draw() } }
+    private func draw() {
         if turning { return }
         if behind { if let rear, let d = view.metal.nextDrawable() { renderer.drawBody(rear.light, behind: true, sun: rear.side == renderer.light.side ? rear.sun : nil, to: d.texture, present: d, rect: rect) }; return }
         if let c = change, let now = c.film.at(CACurrentMediaTime() - c.start) {
@@ -91,7 +93,7 @@ final class StrapWindow: NSWindow {
         }
     }
     /// Draws the next frame of the change; false once it is over.
-    func turn() -> Bool { if change != nil { paint(); if change == nil { changing = false } }; return changing }
+    func turn() -> Bool { if change != nil { draw(); if change == nil { changing = false } }; return changing }
     func finish() { order += 1; change = nil; changing = false }
     override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { r }
 }
@@ -749,6 +751,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         let keep = (prefs.object(forKey: "size"), prefs.object(forKey: "origin"), window.frame, prefs.object(forKey: "tile"), ["strap", "strapDay", "shuffle"].map { ($0, prefs.object(forKey: $0)) }); var bad = 0
         func check(_ ok: Bool, _ s: String) { print(ok ? "  ok   " : "  FAIL ", s); if !ok { bad += 1 } }
         window.ignoresMouseEvents = true          // it lies on somebody's desktop, who may be using it
+        for l in renderer.engraving?.back?.lines ?? [] where l.on == "raised" { let r = Works.writing(l, renderer.engraving).map(Works.reach) ?? 0...0; check(r.lowerBound > Works.plate.lowerBound + 0.008 && r.upperBound < Works.plate.upperBound - 0.008, String(format: "on the back, writing from %.3f to %.3f keeps to its plate", r.lowerBound, r.upperBound)) }
         let menu = view.menu!; menuNeedsUpdate(menu); let v = window.screen!.visibleFrame.insetBy(dx: -1, dy: -1)
         for d in [120.0, 342, 500, slider.maxValue] {
             slider.doubleValue = d; slider.sendAction(slider.action, to: slider.target)
@@ -800,13 +803,16 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         newDay(); straps.performActionForItem(at: straps.indexOfItem(withTitle: picked.rawValue)); straps.performActionForItem(at: daily); menuNeedsUpdate(menu); offset += 86400; newDay()
         check(straps.items[daily].state == .off && renderer.strap == picked, "switched off, the \(picked.rawValue) stays on for good"); offset -= 86400; newDay()
         straps.performActionForItem(at: daily); menuNeedsUpdate(menu); check(straps.items[daily].state == .on && renderer.strap == Strap.of(day: today), "switched back on, it wears today's: \(renderer.strap.rawValue)")
+        /// Until nothing more is being lit: one job may ask for the next on the following beat.
+        func lit_() { for _ in 0..<2 { wait(0.3) { false }; var clear = false; bakery.async { DispatchQueue.main.async { clear = true } }; wait(25) { clear && !baking } } }
         func why(_ c: KeyValuePairs<String, Bool>) -> String { let no = c.filter { !$0.value }.map(\.key); return no.isEmpty ? "" : "; not so: " + no.joined(separator: ", ") }
-        // the change itself, in view, with a second one asked for while it is under way
+        // the change itself, in view, with a second one asked for while it is under way, and the pointer never still
         func wait(_ s: Double, until done: () -> Bool) { let end = Date().addingTimeInterval(s); while !done(), Date() < end { let t = Date(); RunLoop.current.run(until: t.addingTimeInterval(0.01)); let held = Date().timeIntervalSince(t); if held > 0.2 { print(String(format: "  note: held up for %.2f s", held)) } } }
-        let first = Strap.allCases.first { $0 != renderer.strap }!, second = Strap.allCases.last { $0 != renderer.strap && $0 != first }!, stays = window.frame; brisk = false; wait(3) { renderer.base != nil }
+        let first = Strap.allCases.first { $0 != renderer.strap }!, second = Strap.allCases.last { $0 != renderer.strap && $0 != first }!, stays = window.frame; brisk = false; lit_()
         straps.performActionForItem(at: straps.indexOfItem(withTitle: first.rawValue)); menuNeedsUpdate(menu); let begun = strap!.changing && offered.filter { $0.state == .on }.map(\.title) == [first.rawValue]
-        wait(3) { renderer.strap == first && strap!.frames > 20 }; let half = strap!.changing, seen = strap!.frames; straps.performActionForItem(at: straps.indexOfItem(withTitle: second.rawValue))
-        wait(6) { renderer.strap == second && !strap!.changing }
+        func stir() { let t = CACurrentMediaTime(); aim(SIMD2(Float(sin(t * 7)), Float(cos(t * 5))) * 0.1) }
+        wait(3) { stir(); return renderer.strap == first && strap!.frames > 20 }; let half = strap!.changing, seen = strap!.frames; straps.performActionForItem(at: straps.indexOfItem(withTitle: second.rawValue))
+        wait(10) { stir(); return renderer.strap == second && !strap!.changing }; aim(.zero)
         let went = why(["begun": begun, "half way": half && seen > 20, "right strap": renderer.strap == second && strap!.worn == second, "finished": !strap!.changing, "frames": strap!.frames > 60, "not moved": window.frame == stays])
         check(went.isEmpty, "the \(first.rawValue) slides on in view, then the \(second.rawValue) that was picked meanwhile, in \(strap!.frames) frames" + went); brisk = true
         // the crown, with the pointer's own events
@@ -814,11 +820,11 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             let size = g.bounds.size, spot = CGPoint(x: size.width * 0.35, y: size.height / 2), base0 = renderer.base!.light, place0 = window.frame, u = diameter / 2.804; var at = ProcessInfo.processInfo.systemUptime
             func send(_ t: NSEvent.EventType, _ y: Double) { at += 1 / 60.0; c.sendEvent(NSEvent.mouseEvent(with: t, location: CGPoint(x: spot.x, y: spot.y + y), modifierFlags: [], timestamp: at, windowNumber: c.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!) }
             check(!c.ignoresMouseEvents && c.frame.contains(CGPoint(x: window.frame.midX + 1.5 * u, y: window.frame.midY - 0.038 * u)) && c.contentView!.menu === menu && !g.mouseDownCanMoveWindow, "the crown can be taken hold of, and has the same menu")
-            wait(12) { !baking }; send(.leftMouseDown, 0); wait(0.4) { false }; let out = renderer.crown.x, stopped = Movement(travel!.shown(at: CACurrentMediaTime(), now: now)!).seconds
+            lit_(); send(.leftMouseDown, 0); wait(0.4) { false }; let out = renderer.crown.x, stopped = Movement(travel!.shown(at: CACurrentMediaTime(), now: now)!).seconds
             for i in 1...40 { send(.leftMouseDragged, Double(i) * 2.5); wait(0.012) { false } }; wait(0.6) { false }
             let ahead = travel!.ahead, forward = ahead > 3600, stands = Movement(travel!.stopped).seconds == stopped
             for i in 1...80 { send(.leftMouseDragged, 100 - Double(i) * 9); wait(0.012) { false } }; wait(0.8) { false }
-            let since = Date(); wait(4) { let m = Movement(travel!.shown(at: CACurrentMediaTime(), now: now)!); return laid == Renderer.Part.allCases.map { $0.says(m) } }; let late = Date().timeIntervalSince(since)
+            let since = Date(); wait(6) { let m = Movement(travel!.shown(at: CACurrentMediaTime(), now: now)!); return laid == Renderer.Part.allCases.map { $0.says(m) } }; let late = Date().timeIntervalSince(since)
             let back = travel!.ahead, there = travel!.shown(at: CACurrentMediaTime(), now: now)!, m = Movement(there), shows = laid == Renderer.Part.allCases.map { $0.says(m) }, hand = abs((shownDate - m.date).remainder(dividingBy: 360))
             check(abs(out - 0.062) < 0.004 && forward && stands, String(format: "pulled out %.2f mm, the seconds stop; dragged up slowly it runs %.1f hours ahead", Double(out) * 14.27, ahead / 3600))
             check(back < -86400 && shows && hand < 0.2, String(format: "dragged down fast it runs %.1f days back, to %@ %d %@, with the day, month, moon and date hand to match %.1f s after it stops", -back / 86400, m.day, m.dayOfMonth, m.month, 0.8 + late) + (shows && hand < 0.2 ? "" : " (shows \(laid), hand \(hand) off, tracing \(tracing), \(voyage.traced) traced)"))
@@ -827,7 +833,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         } else { check(false, "there is a crown") }
         // turned over and back, on the strap and off it
         for t in [Tile.strap, .none, .glass] {
-            choices.performActionForItem(at: choices.items.firstIndex { $0.title == t.rawValue }!); resize(to: 342); let place = window.frame, asked = Date(); menu.performActionForItem(at: 2); wait(6) { over && flip == nil }; menuNeedsUpdate(menu); let took = Date().timeIntervalSince(asked)
+            choices.performActionForItem(at: choices.items.firstIndex { $0.title == t.rawValue }!); resize(to: 342); let place = window.frame; lit_(); let asked = Date(); menu.performActionForItem(at: 2); wait(6) { over && flip == nil }; menuNeedsUpdate(menu); let took = Date().timeIntervalSince(asked)
             let there = over && back != nil && menu.items[2].title == "Turn It Back" && window.frame == place && (t == .strap ? strap!.behind && strap!.worn == renderer.strap && crown!.ignoresMouseEvents : strap == nil); pullCrown(); let deaf = travel == nil
             let hz = Balance.at(0, open: 1).angle; aim(SIMD2(0.15, 0)); while ease(1.0 / 60) {}; wait(0.8) { false }; let tipped = beating(0.016).rotor; aim(.zero); while ease(1) {}
             menu.performActionForItem(at: 2); wait(6) { !over && flip == nil }; menuNeedsUpdate(menu)

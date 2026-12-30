@@ -187,6 +187,17 @@ do {
     var late = right.0; late.step(3); check(size(late.tilt) <= Sway.most * 1.15 && carry(from: late, .zero, 3).0.level, "nor does a long pause upset it")
 }
 
+print("the name on the back")
+do {
+    // a made-up one, with a loop in the pen's line
+    let json = #"{"font":"TimesNewRomanPS-BoldMT","runs":[],"width":0.6,"baseline":0,"flourish":"","flourishWidth":0.006,"emblem":"","emblemY":0,"back":{"lines":[{"scale":1,"radius":1.18,"middle":180,"on":"raised"},{"scale":0.6,"radius":0.55,"middle":-8,"on":"gilt"},{"text":"ABOVE","cap":0.08,"radius":1.11,"from":-20,"to":20,"on":"raised"}],"name":{"runs":[{"text":"ANYBODY","cap":0.07}],"from":-0.4,"to":0.4,"pen":["-0.45,-0.09,0.02 -0.47,0,0.006 -0.52,-0.01,0.01 -0.50,-0.03,0.008 -0.47,0.01,0.005 -0.40,0.045,0.014 0,0.04,0.014 0.45,0.035,0.006"]}}}"#
+    let s = try JSONDecoder().decode(Signature.self, from: Data(json.utf8)), all = s.back!.lines.map { Works.writing($0, s)! }, low = Works.reach(all[0]), gold = Works.reach(all[1]), high = Works.reach(all[2])
+    check(low.lowerBound > Works.plate.lowerBound && low.upperBound < Works.plate.upperBound && high.lowerBound > Works.plate.lowerBound && high.upperBound < Works.plate.upperBound, String(format: "both plates hold their writing: from %.3f to %.3f and from %.3f to %.3f", low.lowerBound, low.upperBound, high.lowerBound, high.upperBound))
+    check(all[0].boundingBox.midY > 1 && abs(all[0].boundingBox.midX) < 0.06 && all[1].boundingBox.midY < 0 && gold.upperBound < 0.65, "the name reads below on the case, and above in gold on the movement")
+    let at = { (u: CGFloat, v: CGFloat) -> CGPoint in let a = CGFloat.pi - u / 1.18; return CGPoint(x: sin(a) * (1.18 + v), y: -cos(a) * (1.18 + v)) }
+    check([(-0.2, 0.0425), (0, 0.04), (0.2, 0.0385)].allSatisfy { all[0].contains(at($0.0, $0.1)) } && !all[0].contains(at(0, 0.0275)) && !all[0].contains(at(-0.499, -0.013)), "the line runs under the letters, clear of them, and its loop is open")
+}
+
 print("changing the strap")
 let swap = StrapChange(reach: 6.4), moments = stride(from: 0.0, to: StrapChange.length, by: 1 / 120.0).map { ($0, swap.at($0)!) }
 check(moments.first!.1 == StrapChange.Moment() && swap.at(StrapChange.length) == nil && moments.last!.1.whole == 1 && moments.last!.1.out < 0.0002, "begins and ends as one piece, with nothing left out of place")
