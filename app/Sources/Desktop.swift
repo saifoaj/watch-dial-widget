@@ -286,7 +286,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     /// Fits the strap to the watch, or takes it off.
     @objc private func dress() {
-        guard backdrop.tile == .strap, let screen = window.screen ?? NSScreen.main else { for s in [strap, crown].compactMap({ $0 }) { window.removeChildWindow(s); s.orderOut(nil) }; strap = nil; crown = nil; return }
+        guard backdrop.tile == .strap, let screen = window.screen ?? NSScreen.main else { for s in [strap, crown].compactMap({ $0 }) { window.removeChildWindow(s); s.orderOut(nil) }; strap = nil; crown = nil; renderer.alone = true; return }; renderer.alone = false
         let s = strap ?? StrapWindow(renderer: renderer), f = window.frame; if flip == nil { s.behind = over }
         s.fit(middle: CGPoint(x: f.midX, y: f.midY), unit: diameter / 2.804, screen: screen)
         if strap == nil { s.level = window.level; s.collectionBehavior = window.collectionBehavior; window.addChildWindow(s, ordered: .below); strap = s }
@@ -317,7 +317,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             DispatchQueue.main.async { DispatchQueue.main.async { [self] in
                 guard let then = awaiting, back != nil else { awaiting = nil; return }; awaiting = nil
                 if let sun, let low { back!.sun = sun.0; back!.side = low; if let s = sun.1 { strap?.use(s) } }
-                strap?.prepare(); flip = (Flip(toBack: !over), CACurrentMediaTime(), 0, 0, then); strap?.turning = true; crown?.ignoresMouseEvents = true; if !over { rotor = Rotor() }; moving = (window.frame.origin, .zero, .zero); pace = []
+                level(); strap?.prepare(); flip = (Flip(toBack: !over), CACurrentMediaTime(), 0, 0, then); strap?.turning = true; crown?.ignoresMouseEvents = true; if !over { rotor = Rotor() }; moving = (window.frame.origin, .zero, .zero); pace = []
                 if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { land() } else { if on(.sound), !quiet { let pan = pan; player.play(start: flip!.start) { Soundtrack(turning: pan) } }; smooth(true); hurry() }
             } }
         }
@@ -332,7 +332,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         f.then()
     }
     /// The balance goes by sixty times a second; a turn is drawn as often as the screen can.
-    private func hurry() { link?.preferredFrameRateRange = over && flip == nil ? CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60) : CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120) }
+    private func hurry() { link?.preferredFrameRateRange = over && flip == nil && grip == nil && sway.level ? CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60) : CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120) }
     /// How the movement stands. The rotor hangs from the lean of the watch, and lags behind when the watch is dragged about.
     private func beating(_ dt: Double) -> Renderer.Beating {
         let p = window.frame.origin, step = max(dt, 0.002), v = SIMD2(Double(p.x - moving.at.x), Double(moving.at.y - p.y)) / step, was = moving.speed, k = 1 - exp(-step / 0.030)
@@ -468,11 +468,11 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     // MARK: light and reflections
 
-    enum Effect: String, CaseIterable { case sound = "Sound", daylight = "Light Follows the Day", depth = "Reflections Follow the Pointer" }
+    enum Effect: String, CaseIterable { case sound = "Sound", daylight = "Light Follows the Day", depth = "Reflections Follow the Pointer", tilt = "Tilts as You Drag It" }
     private func on(_ e: Effect) -> Bool { prefs.object(forKey: e.rawValue) as? Bool ?? true }
     @objc private func toggle(_ i: NSMenuItem) {
         let e = Effect(rawValue: i.title)!; prefs.set(!on(e), forKey: e.rawValue)
-        if e == .daylight { lit = 0; tick() }; if e == .depth { follow() }; if e == .sound, !on(.sound) { player.stop() }
+        if e == .daylight { lit = 0; tick() }; if e == .depth { follow() }; if e == .sound, !on(.sound) { player.stop() }; if e == .tilt { level() }
     }
 
     private static let cities = ["/usr/share/zoneinfo/zone.tab", "/usr/share/zoneinfo.default/zone.tab"].lazy.compactMap { try? String(contentsOfFile: $0, encoding: .utf8) }.first
@@ -503,7 +503,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         }
     }
 
-    private var monitors: [Any] = [], target = SIMD2<Float>(), painted = SIMD2<Float>()
+    private var monitors: [Any] = [], target = SIMD2<Float>(), painted = SIMD4<Float>()
     /// The watch leans a little towards the pointer, up to about nine degrees.
     private func follow() {
         guard show == nil, window.occlusionState.contains(.visible) || quiet else { return }
@@ -514,9 +514,39 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     /// Eases the lean along; false once it has come to rest.
     private func ease(_ dt: Double) -> Bool {
         let gap = target - renderer.lean; if abs(gap.x) + abs(gap.y) < 0.0004 { renderer.lean = target } else { renderer.lean += gap * Float(1 - exp(-min(dt, 0.05) * 9)) }
-        let off = renderer.lean - painted; if abs(off.x) + abs(off.y) > 0.0012 || (renderer.lean == target && off != .zero) { painted = renderer.lean; strap?.paint() }
+        let is_ = SIMD4(lowHalf: renderer.lean, highHalf: renderer.tilt), off = is_ - painted; if abs(off.x) + abs(off.y) > 0.0012 || off.z != 0 || off.w != 0 || (renderer.lean == target && off != .zero) { painted = is_; strap?.paint() }
         return renderer.lean != target
     }
+
+    // MARK: in the hand
+
+    private var sway = Sway(), grip: (at: CGPoint, mouse: Bool)?, seat = CGPoint.zero, sized = 0.0, drill = args.contains("--carry")
+    /// The button of the mouse is down; a rehearsal does not look at the real one.
+    private var held: Bool { !drill && NSEvent.pressedMouseButtons & 1 == 1 }
+    /// The window has moved: with the button of the mouse down it is being carried. The pointer itself is followed from then on, for it is always up to date.
+    private func carried() {
+        defer { seat = window.frame.origin }          // kept up to date at rest too, or the next drag would begin with a leap
+        let held = held; guard held || drill, grip?.mouse != true, CACurrentMediaTime() - sized > 0.3, on(.tilt), show == nil, flip == nil, travel == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        if held || grip == nil { grip = (held ? NSEvent.mouseLocation : seat, held) }; smooth(true); hurry()
+    }
+    /// Whether the window server has already moved the window without the app having been told.
+    private var adrift: Bool {
+        guard let i = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(window.windowNumber)) as? [[String: Any]], let b = i.first?[kCGWindowBounds as String] as? NSDictionary, let at = CGRect(dictionaryRepresentation: b), let main = NSScreen.screens.first else { return false }
+        return abs(at.minX - window.frame.minX) + abs(main.frame.maxY - at.maxY - window.frame.minY) > 1
+    }
+    /// Tips the watch the way it is going; false once it is let go and lies level again.
+    private func sways(_ dt: Double) -> Bool {
+        var moved = SIMD2<Double>.zero; let was = seat; seat = window.frame.origin; if was != .zero, grip == nil, travel == nil, held, was != seat || adrift { carried() }
+        if let g = grip {
+            let p = g.mouse ? NSEvent.mouseLocation : seat; moved = SIMD2(p.x - g.at.x, g.at.y - p.y); grip!.at = p
+            if g.mouse ? !held : moved == .zero && sway.level { grip = nil }
+        }
+        if strap?.changing == true { if !sway.level { sway = Sway(); renderer.tilt = .zero }; return grip != nil }          // one thing at a time
+        if grip == nil, sway.level { return false }
+        sway.step(dt, moved: moved); renderer.tilt = SIMD2(Float(sway.tilt.x), Float(sway.tilt.y)); if grip == nil, sway.level { hurry(); return false }; return true
+    }
+    /// Lays it level at once, before anything else is done with it.
+    private func level() { grip = nil; if !sway.level || renderer.tilt != .zero { sway = Sway(); renderer.tilt = .zero; painted = SIMD4(lowHalf: renderer.lean, highHalf: .zero); strap?.paint() } }
 
     /// Wake exactly on each beat of the balance: 8 a second.
     private func beat() {
@@ -536,8 +566,8 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         var m = Movement(now), run = 0.0; let time = CACurrentMediaTime(), dt = time - lastTick; lastTick = time
         if show == nil, travel == nil { newDay() }; bakeIfNeeded(m); if travel == nil { follow(sun: m) } else if let v = travelled(time, dt) { (m, run) = v }
         if show == nil {
-            let leaning = ease(dt); if let s = strap, s.changing, !s.turn() { if stats { print("strap changed: \(s.frames) frames") }; if wanted != renderer.strap { exchange(sound: false) } }
-            if !leaning, jump == nil, travel == nil, strap?.changing != true, flip == nil, !over, link != nil { smooth(false) }
+            let swaying = sways(dt), leaning = ease(dt); if let s = strap, s.changing, !s.turn() { if stats { print("strap changed: \(s.frames) frames") }; if wanted != renderer.strap { exchange(sound: false) } }
+            if !leaning, !swaying, jump == nil, travel == nil, strap?.changing != true, flip == nil, !over, link != nil { smooth(false) }
             if flip != nil { drawFlip(m, time, dt); return }
             if over {
                 jump = nil; shownDate = m.date; let seen = window.occlusionState.contains(.visible) || drawAnyway; if seen != (link != nil) { smooth(seen) }
@@ -695,7 +725,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     }
     private func outdate() { lit = 0; if !sunKey.isEmpty { sunKey += "?" } }          // the low sun was traced on another strap
     /// Whatever strap is wanted is on, without further ado.
-    private func settle() { strap?.finish(); if renderer.strap != wanted { renderer.strap = wanted; renderer.sunBody = nil; outdate() }; dress() }
+    private func settle() { level(); strap?.finish(); if renderer.strap != wanted { renderer.strap = wanted; renderer.sunBody = nil; outdate() }; dress() }
     /// Changes the strap, putting it on if the watch was without one.
     @objc private func wear(_ i: NSMenuItem) {
         if over, !brisk { turn { self.wear(i) }; return }; land()
@@ -710,7 +740,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     private func resize(to d: CGFloat) {
         let side = (min(d, largest) * scale(backdrop.tile)).rounded(), f = window.frame, v = (window.screen ?? NSScreen.main!).visibleFrame
         let x = min(max(f.midX - side / 2, v.minX), v.maxX - side), y = min(max(f.midY - side / 2, v.minY), v.maxY - side)
-        window.setFrame(NSRect(x: x.rounded(), y: y.rounded(), width: side, height: side), display: false)
+        sized = CACurrentMediaTime(); level(); window.setFrame(NSRect(x: x.rounded(), y: y.rounded(), width: side, height: side), display: false); seat = window.frame.origin
         backdrop.arrange(); dress(); prefs.set(side, forKey: "size"); prefs.set(backdrop.tile.rawValue, forKey: "tile"); windowDidMove(Notification(name: NSWindow.didMoveNotification)); showSize(); tick()
     }
 
@@ -718,6 +748,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     func selfTest(picture: String) {
         let keep = (prefs.object(forKey: "size"), prefs.object(forKey: "origin"), window.frame, prefs.object(forKey: "tile"), ["strap", "strapDay", "shuffle"].map { ($0, prefs.object(forKey: $0)) }); var bad = 0
         func check(_ ok: Bool, _ s: String) { print(ok ? "  ok   " : "  FAIL ", s); if !ok { bad += 1 } }
+        window.ignoresMouseEvents = true          // it lies on somebody's desktop, who may be using it
         let menu = view.menu!; menuNeedsUpdate(menu); let v = window.screen!.visibleFrame.insetBy(dx: -1, dy: -1)
         for d in [120.0, 342, 500, slider.maxValue] {
             slider.doubleValue = d; slider.sendAction(slider.action, to: slider.target)
@@ -769,13 +800,15 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         newDay(); straps.performActionForItem(at: straps.indexOfItem(withTitle: picked.rawValue)); straps.performActionForItem(at: daily); menuNeedsUpdate(menu); offset += 86400; newDay()
         check(straps.items[daily].state == .off && renderer.strap == picked, "switched off, the \(picked.rawValue) stays on for good"); offset -= 86400; newDay()
         straps.performActionForItem(at: daily); menuNeedsUpdate(menu); check(straps.items[daily].state == .on && renderer.strap == Strap.of(day: today), "switched back on, it wears today's: \(renderer.strap.rawValue)")
+        func why(_ c: KeyValuePairs<String, Bool>) -> String { let no = c.filter { !$0.value }.map(\.key); return no.isEmpty ? "" : "; not so: " + no.joined(separator: ", ") }
         // the change itself, in view, with a second one asked for while it is under way
-        func wait(_ s: Double, until done: () -> Bool) { let end = Date().addingTimeInterval(s); while !done(), Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) } }
+        func wait(_ s: Double, until done: () -> Bool) { let end = Date().addingTimeInterval(s); while !done(), Date() < end { let t = Date(); RunLoop.current.run(until: t.addingTimeInterval(0.01)); let held = Date().timeIntervalSince(t); if held > 0.2 { print(String(format: "  note: held up for %.2f s", held)) } } }
         let first = Strap.allCases.first { $0 != renderer.strap }!, second = Strap.allCases.last { $0 != renderer.strap && $0 != first }!, stays = window.frame; brisk = false; wait(3) { renderer.base != nil }
         straps.performActionForItem(at: straps.indexOfItem(withTitle: first.rawValue)); menuNeedsUpdate(menu); let begun = strap!.changing && offered.filter { $0.state == .on }.map(\.title) == [first.rawValue]
         wait(3) { renderer.strap == first && strap!.frames > 20 }; let half = strap!.changing, seen = strap!.frames; straps.performActionForItem(at: straps.indexOfItem(withTitle: second.rawValue))
         wait(6) { renderer.strap == second && !strap!.changing }
-        check(begun && half && seen > 20 && renderer.strap == second && strap!.worn == second && !strap!.changing && strap!.frames > 60 && window.frame == stays, "the \(first.rawValue) slides on in view, then the \(second.rawValue) that was picked meanwhile, in \(strap!.frames) frames"); brisk = true
+        let went = why(["begun": begun, "half way": half && seen > 20, "right strap": renderer.strap == second && strap!.worn == second, "finished": !strap!.changing, "frames": strap!.frames > 60, "not moved": window.frame == stays])
+        check(went.isEmpty, "the \(first.rawValue) slides on in view, then the \(second.rawValue) that was picked meanwhile, in \(strap!.frames) frames" + went); brisk = true
         // the crown, with the pointer's own events
         if let c = crown, let g = c.contentView {
             let size = g.bounds.size, spot = CGPoint(x: size.width * 0.35, y: size.height / 2), base0 = renderer.base!.light, place0 = window.frame, u = diameter / 2.804; var at = ProcessInfo.processInfo.systemUptime
@@ -799,7 +832,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             let hz = Balance.at(0, open: 1).angle; aim(SIMD2(0.15, 0)); while ease(1.0 / 60) {}; wait(0.8) { false }; let tipped = beating(0.016).rotor; aim(.zero); while ease(1) {}
             menu.performActionForItem(at: 2); wait(6) { !over && flip == nil }; menuNeedsUpdate(menu)
             check(there && deaf && hz == 0 && tipped < -0.2, String(format: "%@: turned over in %.1f s, the menu says so, the crown is out of reach, and the rotor swings %.0f degrees towards the pointer", t.rawValue, took, -tipped * 180 / .pi))
-            check(!over && menu.items[2].title == "Turn It Over" && window.frame == place && (t == .strap ? !strap!.behind && !strap!.turning && !crown!.ignoresMouseEvents && holds() : strap == nil), "   and back again, on the same spot")
+            let home = why(["dial up": !over && menu.items[2].title == "Turn It Over", "not moved": window.frame == place, "strap": t == .strap ? !strap!.behind && !strap!.turning && holds() : strap == nil, "crown": t != .strap || !crown!.ignoresMouseEvents]); check(home.isEmpty, "   and back again, on the same spot" + home)
         }
         choices.performActionForItem(at: choose); menu.performActionForItem(at: 2); wait(6) { over && flip == nil }
         let other = Strap.allCases.first { $0 != renderer.strap }!; brisk = false; straps.performActionForItem(at: straps.indexOfItem(withTitle: other.rawValue)); wait(8) { !over && renderer.strap == other && !strap!.changing }
@@ -818,13 +851,22 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             let was = on(e); fx.performActionForItem(at: n); menuNeedsUpdate(menu); let flipped = on(e) != was && (fx.items[n].state == .on) == on(e); fx.performActionForItem(at: n); menuNeedsUpdate(menu)
             check(flipped && on(e) == was && (fx.items[n].state == .on) == was, "\(e.rawValue): switches, and is ticked when on")
         }
-        for (e, v) in zip(Effect.allCases, kept) { prefs.set(v, forKey: e.rawValue) }
         aim(SIMD2(0.12, -0.05)); var steps = 0; while ease(1.0 / 60), steps < 600 { steps += 1 }
         check(renderer.lean == SIMD2(0.12, -0.05) && steps > 10 && steps < 90, "leans towards the pointer and comes to rest in \(String(format: "%.1f", Double(steps) / 60)) s"); aim(.zero); while ease(1) {}; smooth(false)
 
+        // carried about, and put down again
+        for t in [Tile.strap, .none] {
+            choices.performActionForItem(at: choices.items.firstIndex { $0.title == t.rawValue }!); resize(to: 342); window.setFrameOrigin(CGPoint(x: full.minX + 300, y: full.minY + 300)); wait(0.35) { false }; wait(3) { link == nil }; drill = true
+            func carry(_ x: CGFloat, _ y: CGFloat) -> SIMD2<Float> { var last = CACurrentMediaTime(), most = SIMD2<Float>(); let end = last + 0.45; wait(0.5) { let n = CACurrentMediaTime(), o = window.frame.origin; if n < end { window.setFrameOrigin(CGPoint(x: o.x + x * (n - last), y: o.y + y * (n - last))) }; last = n; if (renderer.tilt * renderer.tilt).sum() > (most * most).sum() { most = renderer.tilt }; return false }; return most }
+            for i in 0..<12 { resize(to: 300 + Double(i) * 6); wait(0.02) { renderer.tilt != .zero } }; let slid = renderer.tilt; resize(to: 342); window.setFrameOrigin(CGPoint(x: full.minX + 300, y: full.minY + 300)); wait(0.35) { false }
+            let right = carry(900, 0), put = window.frame, t0 = Date(); wait(4) { sway.level && link == nil }; let rest = Date().timeIntervalSince(t0), flat = renderer.tilt == .zero && window.frame == put, up = carry(-300, 700); wait(4) { sway.level && link == nil }; prefs.set(false, forKey: Effect.tilt.rawValue); let off = carry(900, 0); prefs.set(true, forKey: Effect.tilt.rawValue); drill = false
+            check(right.x > 0.15 && abs(right.y) < 0.03 && up.x < -0.03 && up.y < -0.12, String(format: "%@: carried right it tips %.0f degrees that way, carried up %.0f", t.rawValue, asin(Double(right.x)) * 180 / .pi, asin(Double(-up.y)) * 180 / .pi))
+            check(flat && rest < 2.5 && off == .zero && slid == .zero && (t == .none) == renderer.alone, String(format: "   put down it lies level after %.1f s, where it was left; switched off, or when its size changes, it stays level", rest))
+        }
+
         let box = slider.superview!, rep = box.bitmapImageRepForCachingDisplay(in: box.bounds)!
         box.cacheDisplay(in: box.bounds, to: rep); try? rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: picture))
-        window.setFrame(keep.2, display: false); prefs.set(keep.0, forKey: "size"); prefs.set(keep.1, forKey: "origin"); prefs.set(keep.3, forKey: "tile"); keep.4.forEach { prefs.set($0.1, forKey: $0.0) }; prefs.synchronize()
+        for (e, v) in zip(Effect.allCases, kept) { prefs.set(v, forKey: e.rawValue) }; window.setFrame(keep.2, display: false); prefs.set(keep.0, forKey: "size"); prefs.set(keep.1, forKey: "origin"); prefs.set(keep.3, forKey: "tile"); keep.4.forEach { prefs.set($0.1, forKey: $0.0) }; prefs.synchronize()
         print(bad == 0 ? "all passed" : "\(bad) FAILED"); exit(bad == 0 ? 0 : 1)
     }
 
@@ -832,7 +874,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         do { SMAppService.mainApp.status == .enabled ? try SMAppService.mainApp.unregister() : try SMAppService.mainApp.register() }
         catch { NSAlert(error: error).runModal() }
     }
-    func windowDidMove(_ n: Notification) { prefs.set(NSStringFromPoint(window.frame.origin), forKey: "origin") }
+    func windowDidMove(_ n: Notification) { prefs.set(NSStringFromPoint(window.frame.origin), forKey: "origin"); carried() }
     func windowDidChangeBackingProperties(_ n: Notification) { backdrop.arrange(); dress(); tick() }
     func windowDidChangeOcclusionState(_ n: Notification) { tick() }
 }

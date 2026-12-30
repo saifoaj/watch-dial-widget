@@ -14,16 +14,16 @@ struct DemoScript {
     static let screen = CGSize(width: 1512, height: 982), home = CGPoint(x: 300, y: 500), unit = 356 / 2.804
     static var leap: Double { show + Show.leapEnd - Quantieme.leap }
     static var showEnd: Double { show + Show.length }
-    /// It is picked up and carried once round the desktop, across and up and down.
+    /// It is picked up and swept across the desktop, where it stops for a moment, and then goes up, down and home again.
     static func watch(_ t: Double) -> CGPoint {
-        let x = min(1, max(0, (t - grab - 0.10) / carry)), a = 2 * Double.pi * x * x * (3 - 2 * x); return CGPoint(x: home.x + 268 * (1 - cos(a)), y: home.y - 165 * sin(a))
+        let go = ease((t - grab - 0.10) / 0.80), home_ = ease((t - grab - 1.25) / 1.95); return CGPoint(x: home.x + 368 * (go - home_), y: home.y - 30 * (go - home_) - 185 * sin(2 * .pi * home_))
     }
 
     static func ease(_ x: Double) -> Double { let t = min(1, max(0, x)); return t * t * t * (t * (6 * t - 15) + 10) }
 
     /// The camera: the point of the desktop in the middle of the picture, and pixels to a point.
     private static let shots: [(at: Double, over: Double, x: Double, y: Double, scale: Double)] = [
-        (0, 0, 756, 500, 0.60), (0.75, 1.1, 566, 500, 1.0), (zoom, 1.2, 300, 491, 1.956), (press - 1.0, 1.0, 318, 500, 2.30), (drop + 0.75, 0.8, 300, 491, 1.956), (showEnd, 0.4, 320, 491, 1.956),
+        (0, 0, 756, 500, 0.60), (0.70, 1.1, 494, 498, 1.35), (zoom, 1.2, 300, 491, 1.956), (press - 1.0, 1.0, 318, 500, 2.30), (drop + 0.75, 0.8, 300, 491, 1.956), (showEnd, 0.4, 320, 491, 1.956),
         (menuTurn - 0.3, 0.3, 300, 491, 1.956), (over + 0.75, 1.5, 300, 500, 2.75), (back - 0.55, 1.1, 300, 491, 1.956), (away, 1.4, 756, 500, 0.60)]
     static func camera(_ t: Double) -> (x: Double, y: Double, scale: Double) {
         var c = (x: shots[0].x, y: shots[0].y, scale: shots[0].scale)
@@ -53,11 +53,6 @@ struct DemoScript {
     }
     /// Presses of the button, for the ring that shows them.
     static let presses = [grab, press, menuDate, show - 0.12, menuStrap, straps[0] - 0.12, menuTurn, over - 0.12]
-
-    static let words: [(from: Double, to: Double, text: String)] = [
-        (0.25, 1.9, "My watch, running live on my Mac"), (2.1, 5.3, "Drag it anywhere on the desktop"), (6.1, 8.2, "The light follows the mouse"), (press, 13.4, "Pull the crown to travel in time"),
-        (show + Show.lead + 0.5, leap - 1.0, "The date hand goes round to the 15th…"), (leap + 0.2, leap + 2.1, "…and jumps to the 16th, like the real one"),
-        (straps[0] - 0.1, straps[2] + 1.45, "A different strap every day"), (over + 0.9, back - 0.1, "Turn it over to see the movement at work")]
 }
 
 /// The clock's right-click menu, drawn as macOS draws it. Lengths in points, `y` downwards.
@@ -108,13 +103,13 @@ final class DemoFilm {
     let r: Renderer, base: Date, W = 1080, H = 1920
     private let film: Show, fine: MTLTexture, space = CGColorSpace(name: CGColorSpace.sRGB)!, ci = CIContext(options: [.cacheIntermediates: false]), desk: CGImage, arrow: CGImage, place: Daylight.Place
     private var bodies = [Strap: MTLTexture](), pieces = [Strap: Renderer.Pieces](), behind: MTLTexture, back: Renderer.Back, suns = [Float: (MTLTexture, MTLTexture)](), parts = [String: MTLTexture]()
-    private var travel: Travel?, laid = [String](), clicks = (rib: 0, at: 0.0, day: 0), lastShown: Date?, date: Double, lean = SIMD2<Float>(), rotor = Rotor(), still: (key: [Double], image: CGImage)?, soft: CGImage?, lastHand: Double?
+    private var travel: Travel?, laid = [String](), clicks = (rib: 0, at: 0.0, day: 0), lastShown: Date?, date: Double, lean = SIMD2<Float>(), rotor = Rotor(), sway = Sway(), still: (key: [Double], image: CGImage)?, soft: CGImage?, lastHand: Double?
     private static let stage = 806.0
     /// Sounds and when they fall.
     private(set) var sounds = [(at: Double, sound: Soundtrack, gain: Float)]()
     private var known = false
     /// Back to the start, with every sound known.
-    func rewind() { known = true; travel = nil; laid = []; clicks = (0, 0, 0); lastShown = nil; date = Movement(base).date; lean = .zero; rotor = Rotor(); still = nil; lastHand = nil }
+    func rewind() { known = true; travel = nil; laid = []; clicks = (0, 0, 0); lastShown = nil; date = Movement(base).date; lean = .zero; rotor = Rotor(); sway = Sway(); still = nil; lastHand = nil }
     private func hear(_ t: Double, _ c: Soundtrack.Clip) { if !known { sounds.append((t, Soundtrack(clip: c), 1)) } }
 
     init(_ r: Renderer, base: Date, wall: CGImage) {
@@ -165,7 +160,7 @@ final class DemoFilm {
         let cam = S.camera(t), at = S.watch(t), p = S.hand(t), before = S.hand(t - dt); var m = Movement(now(t)), run = 0.0, sweep = 0.0; m.date = Movement(base).date; m.moon = Movement(base).moon
         // the lean follows the pointer as it does on the desktop
         let showing = t >= S.show && t < S.showEnd, far = hypot(p.x - at.x, p.y - at.y), aim = showing ? lean : t > S.pointer && far > 1 && t < S.away ? SIMD2(Float((p.x - at.x) / far), Float((p.y - at.y) / far)) * 0.15 * Float(tanh(far / (1.1 * 356))) : .zero
-        lean += (aim - lean) * Float(1 - exp(-dt * 9)); r.lean = lean
+        lean += (aim - lean) * Float(1 - exp(-dt * 9)); r.lean = lean; let was = S.watch(t - dt); sway.step(dt, moved: SIMD2(at.x - was.x, at.y - was.y)); r.tilt = SIMD2(Float(sway.tilt.x), Float(sway.tilt.y))
         // the crown
         if t >= S.press, travel == nil, laid.isEmpty { travel = Travel(at: t, stopped: now(t)); r.beginTurning(m); laid = Renderer.Part.allCases.map { $0.says(m) }; clicks = (0, 0, m.dayOfMonth); hear(t, .pull) }
         if var x = travel {
@@ -217,7 +212,6 @@ final class DemoFilm {
         for q in S.presses where t >= q && t < q + 0.4 { let x = (t - q) / 0.4, at = S.hand(q), d = 7 + 17 * (1 - (1 - x) * (1 - x)); c.setStrokeColor(CGColor(gray: 1, alpha: 0.85 * (1 - x))); c.setLineWidth(2.2); c.strokeEllipse(in: CGRect(x: at.x - d, y: at.y - d, width: d * 2, height: d * 2)) }
         if t > S.pointer, t < S.away + 0.8, t < S.show + 0.05 || t > S.showEnd - 0.1 { let h = NSCursor.arrow.hotSpot, i = NSCursor.arrow.image.size, z = CGSize(width: i.width * 1.1, height: i.height * 1.1); c.saveGState(); c.translateBy(x: p.x - h.x / i.width * z.width, y: p.y - h.y / i.height * z.height + z.height); c.scaleBy(x: 1, y: -1); c.interpolationQuality = .high; c.draw(arrow, in: CGRect(origin: .zero, size: z)); c.restoreGState() }
         c.restoreGState()
-        for q in S.words where t > q.from && t < q.to { caption(c, q.text, S.ease((t - q.from) / 0.35) * (1 - S.ease((t - q.to + 0.3) / 0.3)), rise: 1 - S.ease((t - q.from) / 0.45)) }
     }
 
     /// Frosted glass: what lies behind, blurred and brightened.
@@ -227,12 +221,6 @@ final class DemoFilm {
         let soft = CIImage(cgImage: seen).clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 34]); guard let i = ci.createCGImage(soft, from: low) else { return }
         c.saveGState(); c.addPath(shape); c.clip(); c.saveGState(); c.translateBy(x: 0, y: box.midY * 2); c.scaleBy(x: 1, y: -1); c.draw(i, in: box); c.restoreGState(); c.setFillColor(CGColor(gray: 0.97, alpha: 0.86)); c.fill(box); c.restoreGState()
         c.addPath(CGPath(roundedRect: box.insetBy(dx: 0.25, dy: 0.25), cornerWidth: 12, cornerHeight: 12, transform: nil)); c.setStrokeColor(CGColor(gray: 1, alpha: 0.55)); c.setLineWidth(0.5); c.strokePath()
-    }
-
-    private func caption(_ c: CGContext, _ s: String, _ k: Double, rise: Double) {
-        let a = NSAttributedString(string: s, attributes: [.font: NSFont.systemFont(ofSize: 44, weight: .semibold), .foregroundColor: NSColor.white]), z = a.size(), box = CGRect(x: (CGFloat(W) - z.width) / 2 - 38, y: 176 - 26 * rise, width: z.width + 76, height: z.height + 38)
-        c.saveGState(); c.setAlpha(k); c.beginTransparencyLayer(auxiliaryInfo: nil); c.addPath(CGPath(roundedRect: box, cornerWidth: box.height / 2, cornerHeight: box.height / 2, transform: nil)); c.setFillColor(CGColor(gray: 0.04, alpha: 0.72)); c.fillPath()
-        NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false); a.draw(at: NSPoint(x: box.minX + 38, y: box.minY + 19)); NSGraphicsContext.restoreGraphicsState(); c.endTransparencyLayer(); c.restoreGState()
     }
 
     /// The desktop on its laptop, without the watch.

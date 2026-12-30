@@ -173,6 +173,20 @@ do {
     let t = Soundtrack(turning: 0.2), loud = t.left.indices.max { abs(t.left[$0]) < abs(t.left[$1]) }!; check(abs(t.left[loud]) > 0.01 && abs(t.left[loud]) < 0.5 && t.left.last! == 0 && Double(loud) / Soundtrack.rate < Flip.length + Flip.hold + 0.05, "its sound is soft and ends with it")
 }
 
+print("carrying it about")
+do {
+    func carry(from s: Sway = Sway(), _ v: SIMD2<Double>, _ seconds: Double, rate: Double = 120) -> (Sway, [SIMD2<Double>]) { var s = s, all = [SIMD2<Double>](); for _ in 0..<Int(seconds * rate) { s.step(1 / rate, moved: v / rate); all.append(s.tilt) }; return (s, all) }
+    func size(_ v: SIMD2<Double>) -> Double { (v * v).sum().squareRoot() }
+    let deg = 180 / Double.pi, slow = carry([80, 0], 2).0.tilt, right = carry([950, 0], 2), up = carry([0, -950], 2).0.tilt, fast = carry([30000, 30000], 2)
+    check(right.0.tilt.x > 0 && right.0.tilt.y == 0 && near(up.y, -right.0.tilt.x, 1e-9) && near(asin(right.0.tilt.x) * deg, 14.4, 0.3), String(format: "it tips the way it goes: %.1f degrees at a brisk pace", asin(right.0.tilt.x) * deg))
+    check(asin(slow.x) * deg < 2, String(format: "put in its place slowly it hardly does: %.1f degrees", asin(slow.x) * deg)); check(fast.1.allSatisfy { size($0) <= Sway.most * 1.1501 }, String(format: "and however it is flung, never more than %.0f degrees", asin(Sway.most * 1.15) * deg))
+    let down = carry(from: right.0, .zero, 3).1, back = down.map(\.x).min()!, quiet = down.lastIndex { size($0) > 0.002 }!
+    check(back < -0.02 && back > -right.0.tilt.x * 0.35 && Double(quiet) / 120 < 1.3 && down.last! == .zero, String(format: "put down it rocks %.1f degrees past level and lies still after %.1f s", asin(-back) * deg, Double(quiet) / 120))
+    check(near(carry([950, 300], 0.4, rate: 60).0.tilt.x, carry([950, 300], 0.4, rate: 120).0.tilt.x, 0.012), "the same at 60 and at 120 frames a second")
+    var jerky = Sway(), worst = 0.0; for i in 0..<240 { jerky.step(1 / 120, moved: i % 2 == 0 ? [950 / 60, 0] : .zero); if i > 120 { worst = max(worst, abs(jerky.tilt.x - right.0.tilt.x)) } }; check(worst < 0.012, "a mouse that reports only every other frame does not make it shake")
+    var late = right.0; late.step(3); check(size(late.tilt) <= Sway.most * 1.15 && carry(from: late, .zero, 3).0.level, "nor does a long pause upset it")
+}
+
 print("changing the strap")
 let swap = StrapChange(reach: 6.4), moments = stride(from: 0.0, to: StrapChange.length, by: 1 / 120.0).map { ($0, swap.at($0)!) }
 check(moments.first!.1 == StrapChange.Moment() && swap.at(StrapChange.length) == nil && moments.last!.1.whole == 1 && moments.last!.1.out < 0.0002, "begins and ends as one piece, with nothing left out of place")

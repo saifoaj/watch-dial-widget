@@ -95,6 +95,34 @@ if let dir = option("--turn") {
     let film = Flip(toBack: true); var costs = [Double](), last = 0.0; for i in 0..<Int((Flip.length + 2 * Flip.hold) * 120) { let a = film.angle(at: Double(i) / 120)!; _ = r.turnPicture(m, b, at, s, angle: (a, a + (a - last) / 2), disc: 742, width: 890, height: 3928, rect: SIMD4(0, 0, 1.75, 7.73)); last = a; costs.append(r.cost * 1000) }
     let sorted = costs.sorted(); print(String(format: "%d frames at 890 x 3928: graphics time median %.2f ms, slowest %.2f ms", costs.count, sorted[costs.count / 2], sorted.last!)); exit(0)
 }
+if let dir = option("--tilt") {
+    // the watch tipped by `--at x,y;x,y` degrees, right and down, on its strap, by itself and from behind; and what the frames cost at the size of the desktop
+    let r = try Renderer(resources: resources, signature: signature), m = Movement(instant ?? Date()), u = Double(option("--size") ?? "") ?? 254, half = 2.2, w = Int(3.5 * u), h = Int(2 * half * u), d = Int(2.92 * u); wear(r); r.use(r.bake(m, samples: 256))
+    let back = r.bakeBack(samples: 96), front = r.bakeBody(width: w), behind = r.bakeBody(width: w, piece: .behind); light(r, m, samples: 64); r.lean = .zero; var beat = Renderer.Beating(); beat.balance = 0.6
+    func picture(_ kind: String) -> CGImage {
+        r.alone = kind == "alone"; let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!; c.setFillColor(CGColor(srgbRed: 0.42, green: 0.46, blue: 0.52, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        if kind != "alone" { c.draw(r.bodyPicture(kind == "back" ? behind : front, width: w, height: h, rect: SIMD4(0, 0, 1.75, Float(half)), asLit: true, rear: kind == "back"), in: CGRect(x: 0, y: 0, width: w, height: h)) }
+        c.draw(kind == "back" ? r.backPicture(back, beat, size: d) : r.snapshot(m, size: d, asLit: true), in: CGRect(x: (w - d) / 2, y: (h - d) / 2, width: d, height: d)); return c.makeImage()!
+    }
+    for (i, a) in (option("--at") ?? "0,0").split(separator: ";").map({ $0.split(separator: ",").map { Double($0)! * .pi / 180 } }).enumerated() {
+        r.tilt = SIMD2(Float(sin(a[0])), Float(sin(a[1]))); for k in (option("--kinds") ?? "strap").split(separator: ",").map(String.init) { writePNG(picture(k), "\(dir)/tilt-\(k)-\(i).png") }
+    }
+    if !args.contains("--measure") { exit(0) }
+    // hardly tipped at all it must look as it does lying flat, or its picture would jump as it is picked up
+    func bytes(_ i: CGImage) -> [UInt8] { var d = [UInt8](repeating: 0, count: w * h * 4); d.withUnsafeMutableBytes { CGContext(data: $0.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.draw(i, in: CGRect(x: 0, y: 0, width: w, height: h)) }; return d }
+    for k in ["strap", "alone", "back"] {
+        r.tilt = .zero; let flat = bytes(picture(k)); r.tilt = SIMD2(0.0003, 0.0003); let near = picture(k); if args.contains("--keep") { r.tilt = .zero; writePNG(picture(k), "\(dir)/flat-\(k).png"); writePNG(near, "\(dir)/near-\(k).png") }; let x = zip(flat, bytes(near)).map { abs(Int($0) - Int($1)) }
+        print(String(format: "%@, all but level: differs by %.2f on average, %d at most, %d of %d pixels by more than 12", k, Double(x.reduce(0, +)) / Double(x.count), x.max()!, stride(from: 0, to: x.count, by: 4).filter { max(x[$0], x[$0 + 1], x[$0 + 2]) > 12 }.count, w * h))
+    }
+    for k in ["dial", "strap", "back", "strap from behind"] {
+        var t = [[Double]](repeating: [], count: 2); for i in 0..<60 { for (j, s) in [Float(0), 0.3].enumerated() {
+            r.alone = false; r.tilt = SIMD2(s * cos(Float(i) / 9), s * sin(Float(i) / 9))
+            switch k { case "dial": _ = r.snapshot(m, size: 742, asLit: true); case "back": _ = r.backPicture(back, beat, size: 742); default: _ = r.bodyPicture(k == "strap" ? front : behind, width: 890, height: 3928, rect: SIMD4(0, 0, 1.75, 1.75 * 3928 / 890), asLit: true, rear: k != "strap") }; t[j].append(r.cost * 1000)
+        } }
+        print(String(format: "%@: %.2f ms a frame lying flat, %.2f ms tipped, %.2f at most", k, t[0].sorted()[30], t[1].sorted()[30], t[1].max()!))
+    }
+    exit(0)
+}
 if let out = option("--demo") {
     // a film of the clock in use, over the desktop picture `--wall`; `--at 1,2.5` for single moments
     guard let w = option("--wall").flatMap({ NSImage(contentsOfFile: $0) })?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { print("--wall needs a picture of the desktop"); exit(1) }

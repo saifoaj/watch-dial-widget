@@ -43,7 +43,9 @@ or endorsed by any watchmaker.
   right in the evening, and at night one cool lamp is left. In the middle of the day it is the plain studio.
 - The watch leans a few degrees towards the pointer, so the reflections slide over the steel, the brushed
   dial flares and the hands shift against the dial. With Reduce Motion on it keeps still.
-- Right-click > Effects switches the sound, the light and the reflections off one by one.
+- Dragged about, the watch tilts the way it is carried, the more the faster: the near side grows, the side of the case
+  shows, and the dial lies deeper than its bezel. Put down, it rocks once and lies level.
+- Right-click > Effects switches the sound, the light, the reflections and the tilt off one by one.
 - The date hand always rests exactly on today's number, and steps to the next at midnight. After the 15th
   it makes the same leap as in the film.
 

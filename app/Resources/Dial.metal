@@ -18,6 +18,7 @@ struct Params {
     float4 lean;                       // xy: how far the watch leans towards the pointer; z: 1 while only the sun is being traced
     float4 crown;                      // how far out, how far turned, how blurred by turning; w: 1 while the calendar is not today's
     float4 span;                       // degrees the hour and the minute hand cross during this frame
+    float4 tilt;                       // how the watch is tipped as it is carried; see Tilt.metal
 };
 
 // ---------- shapes ----------
