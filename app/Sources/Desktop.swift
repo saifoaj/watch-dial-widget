@@ -35,8 +35,10 @@ enum Tile: String, CaseIterable {
 /// The lugs, crown and strap, running from edge to edge of the screen under the watch. Drawn once, moves with the watch, ignores the mouse.
 final class StrapWindow: NSWindow {
     private let view = ClockView(frame: .zero), renderer: Renderer
-    private var body: MTLTexture?, rect = SIMD4<Float>()
-    private(set) var worn: Strap?
+    private var front: (light: MTLTexture, strap: Strap)?, rear: (light: MTLTexture, strap: Strap, sun: MTLTexture?, side: Float)?, rect = SIMD4<Float>(), wide = 0
+    /// Lying on its face, so that the lugs and strap are seen from behind; and while it is on its way over, which `turn` draws.
+    var behind = false, turning = false
+    var worn: Strap? { behind ? rear?.strap : front?.strap }
     init(renderer: Renderer) {
         self.renderer = renderer
         super.init(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
@@ -48,14 +50,30 @@ final class StrapWindow: NSWindow {
         let k = screen.backingScaleFactor, w = (3.5 * unit).rounded(.up), h = screen.frame.height * 2          // reaches both edges wherever the watch is
         setFrame(NSRect(x: ((middle.x - w / 2) * k).rounded() / k, y: ((middle.y - h / 2) * k).rounded() / k, width: w, height: h), display: false)
         view.metal.contentsScale = k; view.metal.drawableSize = CGSize(width: w * k, height: h * k)
-        let wide = min(2400, max(500, Int(3.5 * unit * k)))
-        if body?.width != wide || worn != renderer.strap { body = renderer.bakeBody(width: wide); worn = renderer.strap }
+        wide = min(2400, max(500, Int(3.5 * unit * k))); ready(behind: behind)
         rect = SIMD4(Float((frame.midX - middle.x) / unit), Float((middle.y - frame.midY) / unit), Float(w / 2 / unit), Float(h / 2 / unit)); paint()
     }
+    /// Lights that side of the body, if it has not been already.
+    private func ready(behind: Bool) {
+        if behind { if rear?.light.width != wide || rear?.strap != renderer.strap { rear = (renderer.bakeBody(width: wide, piece: .behind), renderer.strap, nil, 0) } }
+        else if front?.light.width != wide || front?.strap != renderer.strap { front = (renderer.bakeBody(width: wide), renderer.strap) }
+    }
+    /// The low sun on the strap from behind; slow.
+    func sunBehind(_ side: Float) -> (MTLTexture, Strap, Float) { let s = renderer.strap; return (renderer.bakeBody(width: 1100, sunFrom: side, strap: s, piece: .behind), s, side) }
+    func use(_ s: (MTLTexture, Strap, Float)) { ready(behind: true); if rear!.strap == s.1 { rear!.sun = s.0; rear!.side = s.2; paint() } }
+    /// Both sides are lit before the first frame, so that none is late.
+    func prepare() { ready(behind: true); ready(behind: false) }
+    /// One frame of the whole watch turning over.
+    func turn(_ m: Movement, date: Double, _ b: Renderer.Back, _ at: Renderer.Beating, angle: (Double, Double), disc: Int) {
+        guard let front, let rear, let d = view.metal.nextDrawable() else { return }
+        renderer.drawTurn(m, date: date, b, at, Renderer.Sides(front: front.light, frontSun: renderer.sunBody, behind: rear.light, behindSun: rear.side == renderer.light.side ? rear.sun : nil), angle: angle, disc: disc, to: d.texture, present: d, rect: rect)
+    }
     func paint() {
+        if turning { return }
+        if behind { if let rear, let d = view.metal.nextDrawable() { renderer.drawBody(rear.light, behind: true, sun: rear.side == renderer.light.side ? rear.sun : nil, to: d.texture, present: d, rect: rect) }; return }
         if let c = change, let now = c.film.at(CACurrentMediaTime() - c.start) {
             let x = now.next ? c.new : c.old; if let d = view.metal.nextDrawable() { renderer.drawSwap(x.1, x.0, now, to: d.texture, present: d, rect: rect); frames += 1 }
-        } else if let body, let d = view.metal.nextDrawable() { change = nil; renderer.drawBody(body, to: d.texture, present: d, rect: rect) }
+        } else if let front, let d = view.metal.nextDrawable() { change = nil; renderer.drawBody(front.light, to: d.texture, present: d, rect: rect) }
     }
 
     // MARK: changing the strap in view
@@ -64,12 +82,12 @@ final class StrapWindow: NSWindow {
     private(set) var changing = false, frames = 0
     /// Lights both straps in pieces on `queue`, then plays the change from `start`. `begun` is told the new strap's share of the low sun.
     func change(to s: Strap, start: CFTimeInterval, sunFrom side: Float?, on queue: DispatchQueue, begun: @escaping (MTLTexture?) -> Void) {
-        guard let body, let old = worn, let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) ?? screen else { return }
+        guard let body = front?.light, let old = front?.strap, let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) ?? screen else { return }
         order += 1; changing = true; frames = 0; let mine = order, wide = body.width, unit = CGFloat(rect.z) > 0 ? frame.width / 2 / CGFloat(rect.z) : 1, middle = frame.midY + CGFloat(rect.y) * unit
         let film = StrapChange(reach: Double(max(screen.frame.maxY - middle, middle - screen.frame.minY) / unit) - 1.2)
         queue.async { [self] in
             let a = renderer.pieces(width: wide, strap: old, sunFrom: side), b = renderer.pieces(width: wide, strap: s, sunFrom: side, casing: (a.casing, a.casingSun))
-            DispatchQueue.main.async { [self] in guard mine == order else { return }; change = (film, (old, a), (s, b), max(start, CACurrentMediaTime())); if self.body?.width == wide { self.body = b.whole; worn = s }; begun(b.wholeSun) }
+            DispatchQueue.main.async { [self] in guard mine == order else { return }; change = (film, (old, a), (s, b), max(start, CACurrentMediaTime())); if self.front?.light.width == wide { self.front = (b.whole, s) }; begun(b.wholeSun) }
         }
     }
     /// Draws the next frame of the change; false once it is over.
@@ -182,6 +200,11 @@ final class Backdrop: NSView {
         return !tile.bare && CGPath(roundedRect: bounds, cornerWidth: min(Self.corner, bounds.width / 2), cornerHeight: min(Self.corner, bounds.width / 2), transform: nil).contains(p) ? self : nil
     }
     func shadow(_ hidden: Bool) { drop.isHidden = hidden }
+    /// The watch's shadow on its tile narrows as it turns.
+    func squeeze(_ k: CGFloat) {
+        CATransaction.begin(); CATransaction.setDisableActions(true); let x = bounds.midX
+        drop.transform = k == 1 ? CATransform3DIdentity : CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(x, 0, 0), k, 1, 1), -x, 0, 0); CATransaction.commit()
+    }
     /// The layers as drawn, without the glass, which only the screen can show.
     func picture(face: CGImage, scale: CGFloat) -> CGImage {
         let w = Int(bounds.width * scale), c = CGContext(data: nil, width: w, height: w, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -248,24 +271,92 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         let mouse: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
         monitors = [NSEvent.addGlobalMonitorForEvents(matching: mouse) { [weak self] _ in self?.follow() } as Any, NSEvent.addLocalMonitorForEvents(matching: mouse) { [weak self] e in self?.follow(); return e } as Any]
         beat(); clock.resume(); tick()
+        if quiet {          // a sleeping screen gives no signal to draw by; tests go on without it
+            let t = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] _ in if let self, self.link != nil, CACurrentMediaTime() - self.lastTick > 0.020 || self.asleep { self.asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0; self.tick() } }; RunLoop.main.add(t, forMode: .common)
+        }
         if let p = option("--menu-test") { selfTest(picture: p) }
         if args.contains("--sway") { drawAnyway = true; Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { _ in let t = CACurrentMediaTime(); self.aim(SIMD2(Float(sin(t * 2)), Float(cos(t * 1.7))) * 0.13) } }
         if args.contains("--try-straps") {       // for tests: hurries through the straps twice, over and over what is still being traced
             for i in 0..<13 { DispatchQueue.main.asyncAfter(deadline: .now() + 14 + Double(i) * 0.23) { let j = NSMenuItem(); j.title = Strap.allCases[(i + 1) % 7].rawValue; self.wear(j) } }
         }
         if args.contains("--tour") { drawAnyway = true; DispatchQueue.main.asyncAfter(deadline: .now() + 9) { self.demonstrateCrown() } }
+        if args.contains("--over") { drawAnyway = true; for t in [6.0, 11] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { self.turnOver() } } }
         if args.contains("--play") { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.playJump() } }
     }
 
     /// Fits the strap to the watch, or takes it off.
     @objc private func dress() {
         guard backdrop.tile == .strap, let screen = window.screen ?? NSScreen.main else { for s in [strap, crown].compactMap({ $0 }) { window.removeChildWindow(s); s.orderOut(nil) }; strap = nil; crown = nil; return }
-        let s = strap ?? StrapWindow(renderer: renderer), f = window.frame
+        let s = strap ?? StrapWindow(renderer: renderer), f = window.frame; if flip == nil { s.behind = over }
         s.fit(middle: CGPoint(x: f.midX, y: f.midY), unit: diameter / 2.804, screen: screen)
         if strap == nil { s.level = window.level; s.collectionBehavior = window.collectionBehavior; window.addChildWindow(s, ordered: .below); strap = s }
         let u = diameter / 2.804, c = crown ?? CrownWindow(menu: view.menu!); c.setFrame(NSRect(x: f.midX + 1.385 * u, y: f.midY - 0.31 * u, width: 0.36 * u, height: 0.54 * u), display: false)
         if crown == nil { c.pull = { [weak self] in self?.pullCrown() }; c.turn = { [weak self] d, t in self?.turnCrown(d, t) }; c.drop = { [weak self] in self?.dropCrown() }; c.level = window.level; c.collectionBehavior = window.collectionBehavior; window.addChildWindow(c, ordered: .above); crown = c }
+        c.ignoresMouseEvents = over || flip != nil
     }
+
+    // MARK: the back of the watch
+
+    /// Lying on its face; the movement as lit; the turn under way, how many frames it has had and how many since it came to rest.
+    private(set) var over = false
+    private var back: Renderer.Back?, flip: (film: Flip, start: CFTimeInterval, frames: Int, landed: Int, then: () -> Void)?, getting = false, rotor = Rotor(), moving = (at: CGPoint.zero, speed: SIMD2<Double>.zero, push: SIMD2<Double>.zero)
+    @objc private func turnOver() { turn() }
+    /// The movement takes half a second to light, so that starts when the menu opens. What nobody turned over to see is dropped again.
+    private func warm() {
+        guard back == nil, !getting, renderer.base != nil else { return }; getting = true
+        bakery.async { [self] in let b = renderer.bakeBack(samples: 48); DispatchQueue.main.async { self.getting = false; if self.back == nil { self.back = b }; self.cool(after: 60) } }
+    }
+    private func cool(after s: Double) { DispatchQueue.main.asyncAfter(deadline: .now() + s) { if !self.over, self.flip == nil, self.awaiting == nil { self.back = nil; self.bakery.async { self.renderer.forgetRelief() } } } }
+    private var awaiting: (() -> Void)?
+    /// Turns the watch over, or back, and then does `then`.
+    private func turn(then: @escaping () -> Void = {}) {
+        guard show == nil, renderer.base != nil, flip == nil, awaiting == nil else { return }
+        if travel != nil { arrive() }; jump = nil; settle(); let low = renderer.light.sunny && !over ? renderer.light.side : nil, w = strap; awaiting = then; warm()
+        bakery.async { [self] in          // after whatever is being lit just now
+            let sun = low.map { (renderer.bakeBack(samples: 48, sunFrom: $0).light, w?.sunBehind($0)) }
+            DispatchQueue.main.async { DispatchQueue.main.async { [self] in
+                guard let then = awaiting, back != nil else { awaiting = nil; return }; awaiting = nil
+                if let sun, let low { back!.sun = sun.0; back!.side = low; if let s = sun.1 { strap?.use(s) } }
+                strap?.prepare(); flip = (Flip(toBack: !over), CACurrentMediaTime(), 0, 0, then); strap?.turning = true; crown?.ignoresMouseEvents = true; if !over { rotor = Rotor() }; moving = (window.frame.origin, .zero, .zero); pace = []
+                if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { land() } else { if on(.sound), !quiet { let pan = pan; player.play(start: flip!.start) { Soundtrack(turning: pan) } }; smooth(true); hurry() }
+            } }
+        }
+    }
+    /// Comes to rest at once on whichever side it was turning to.
+    private func land() {
+        guard let f = flip else { return }
+        flip = nil; over = f.film.toBack; strap?.behind = over; strap?.turning = false; crown?.ignoresMouseEvents = over; backdrop.squeeze(1); lastDrawn = nil; shownDate = Movement(now).date; strap?.paint(); hurry(); lit = 0
+        if stats, pace.count > 2 { let g = zip(pace, pace.dropFirst()).map { $1 - $0 }; print(String(format: "turned %@: %d frames in %.2f s, %d gaps over 12 ms, longest %.1f ms", over ? "over" : "back", pace.count, pace.last! - pace[0], g.filter { $0 > 0.012 }.count, g.max()! * 1000)); pace = []; fflush(stdout) }
+        if over { bakery.asyncAfter(deadline: .now() + 0.3) { [self] in let b = renderer.bakeBack(samples: 320, gently: true); renderer.forgetRelief(); DispatchQueue.main.async { if let was = self.back { self.back = b; self.back!.sun = was.sun; self.back!.side = was.side } } } } else { cool(after: 30) }
+        if wanted != renderer.strap { over ? settle() : exchange(sound: false) }              // picked while it was on its way
+        f.then()
+    }
+    /// The balance goes by sixty times a second; a turn is drawn as often as the screen can.
+    private func hurry() { link?.preferredFrameRateRange = over && flip == nil ? CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60) : CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120) }
+    /// How the movement stands. The rotor hangs from the lean of the watch, and lags behind when the watch is dragged about.
+    private func beating(_ dt: Double) -> Renderer.Beating {
+        let p = window.frame.origin, step = max(dt, 0.002), v = SIMD2(Double(p.x - moving.at.x), Double(moving.at.y - p.y)) / step, was = moving.speed, k = 1 - exp(-step / 0.030)
+        moving.speed += (v - was) * k; moving.push += ((moving.speed - was) / step / 2600 - moving.push) * k; moving.at = p; let limit = SIMD2(repeating: 1.6), push = moving.push.clamped(lowerBound: -limit, upperBound: limit)
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { rotor = Rotor() } else { rotor.step(dt, leanX: Double(renderer.lean.x), leanY: Double(renderer.lean.y), pushX: dt < 0.1 ? push.x : 0, pushY: dt < 0.1 ? push.y : 0) }
+        var b = Renderer.Beating(); let open = min(dt, 1 / 30.0) / 2, w = Balance.at(now.timeIntervalSince1970.truncatingRemainder(dividingBy: 3600), open: open)
+        b.rotor = Float(rotor.angle); b.blur = Float(abs(rotor.speed) * open); b.balance = Float(w.angle); b.swing = Float(w.sweep); b.wheel = Float(rotor.wound.truncatingRemainder(dividingBy: 2 * .pi)); return b
+    }
+    private func drawBack(_ at: Renderer.Beating) { if let back, let d = view.metal.nextDrawable() { renderer.drawBack(back, at, to: d.texture, present: d) } }
+    /// A frame of the watch on its way over. On its strap it is drawn by the strap's window, which takes it over from the dial's, and hands it back, while it stands still.
+    private func drawFlip(_ m: Movement, _ time: Double, _ dt: Double) {
+        guard var f = flip, let back else { return }
+        let t = time - f.start, end = Flip.length + 2 * Flip.hold, a = f.film.angle(at: t) ?? (f.film.toBack ? .pi : 0), next = f.film.angle(at: t + 1 / 240.0) ?? a, still = t < Flip.hold || t >= end - Flip.hold
+        if t > Flip.hold { rotor.kick((next - a) * 240 * dt * (f.film.toBack ? -2.2 : 2.2)) }
+        let at = beating(dt), disc = Int(view.metal.drawableSize.width), angle = (a, still ? a : next); f.frames += 1; if t >= end { f.landed += 1 }; flip = f; if stats { pace.append(time) }
+        if let strap {
+            strap.turn(m, date: shownDate, back, at, angle: angle, disc: disc)
+            if t >= end { f.film.toBack ? drawBack(at) : drawFace(m) } else if f.frames <= 3 { over ? drawBack(at) : drawFace(m) } else if t > Flip.hold * 0.8, let d = view.metal.nextDrawable() { renderer.blank(d) }
+        } else if let d = view.metal.nextDrawable() {
+            renderer.drawTurn(m, date: shownDate, back, at, Renderer.Sides(), angle: angle, disc: disc, to: d.texture, present: d); if !backdrop.tile.bare { backdrop.squeeze(max(0.27, abs(cos(a)))) }
+        }
+        if f.landed > 3 { land() }
+    }
+    private func drawFace(_ m: Movement) { if let d = view.metal.nextDrawable() { renderer.draw(m, date: shownDate, to: d.texture, present: d) } }
 
     // MARK: the crown
 
@@ -275,7 +366,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     private(set) var voyage = (frames: 0, traced: 0)
     private func pullCrown() {
         let time = CACurrentMediaTime(); if travel?.released == false { return }
-        guard show == nil, renderer.base != nil else { return }
+        guard show == nil, renderer.base != nil, !over, flip == nil, awaiting == nil else { return }
         if let t = travel, let at = t.shown(at: time, now: now) { travel = Travel(at: time - 1, stopped: now, ahead: at.timeIntervalSince(now)); return }       // caught again on its way home
         jump = nil; settle(); let m = Movement(now); travel = Travel(at: time, stopped: now); was = (renderer.light, renderer.sunDial, renderer.sunBody); lastShown = nil; voyage = (0, 0); clicks = (0, 0, m.dayOfMonth)
         renderer.beginTurning(m); laid = Renderer.Part.allCases.map { $0.says(m) }; if on(.sound), !quiet { player.tap(.pull, pan: Float(pan)) }
@@ -284,7 +375,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     private func turnCrown(_ points: Double, _ dt: Double) { tour = nil; travel?.turn(points, over: dt, radius: 0.188 * diameter / 2.804) }
     private func dropCrown() { tour = nil; travel?.release(at: CACurrentMediaTime(), now: now) }
     /// The crown pulled and turned for you: two days go by, and it all comes back.
-    @objc private func demonstrateCrown() { if show != nil || travel != nil { dropCrown(); return }; pullCrown(); if travel != nil { tour = CACurrentMediaTime() + 0.45 } }
+    @objc private func demonstrateCrown() { if over { turn { self.demonstrateCrown() }; return }; if show != nil || travel != nil { dropCrown(); return }; pullCrown(); if travel != nil { tour = CACurrentMediaTime() + 0.45 } }
 
     /// The watch at the time it has been turned to, and how many seconds its hands have run since the last frame; nil once it is home.
     private func travelled(_ time: Double, _ dt: Double) -> (Movement, Double)? {
@@ -341,6 +432,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
 
     /// The watch leaves the desktop for the middle of a darkened screen. Click, Escape or choosing it again cuts it short.
     @objc private func playJump() {
+        if over { turn { self.playJump() }; return }; if flip != nil || awaiting != nil { return }
         jump = nil; if travel != nil { arrive() }
         if show != nil { skip(); return }
         guard renderer.base != nil, let screen = window.screen else { return }
@@ -405,6 +497,10 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             }
         }
         if l != renderer.light { renderer.light = l; strap?.paint() }
+        if over, l.sunny, !baking, let b = back, b.side != l.side {                // the movement's own share of the low sun
+            baking = true; let w = strap
+            bakery.async { [self] in let s = (renderer.bakeBack(samples: 96, sunFrom: l.side, gently: true).light, w?.sunBehind(l.side)); renderer.forgetRelief(); DispatchQueue.main.async { self.baking = false; self.back?.sun = s.0; self.back?.side = l.side; if let x = s.1, self.over { self.strap?.use(x) } } }
+        }
     }
 
     private var monitors: [Any] = [], target = SIMD2<Float>(), painted = SIMD2<Float>()
@@ -428,11 +524,11 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         clock.schedule(deadline: .now() + wait + 0.001, repeating: 1 / hz, leeway: .milliseconds(3))
     }
     /// While the date hand travels, draw on every refresh of the screen, up to 120 a second.
-    private var link: CADisplayLink?, lastTick = 0.0, lastDrawn: Double?, lent = false, drawAnyway = false
+    private var link: CADisplayLink?, lastTick = 0.0, lastDrawn: Double?, lent = false, drawAnyway = false, asleep = false
     private func smooth(_ on: Bool) {
         if !on { link?.invalidate(); link = nil } else if link == nil {
             let l = (stage?.view ?? view).displayLink(target: self, selector: #selector(tick))
-            l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120); l.add(to: .main, forMode: .common); link = l
+            l.add(to: .main, forMode: .common); link = l; hurry()
         }
     }
 
@@ -441,7 +537,12 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         if show == nil, travel == nil { newDay() }; bakeIfNeeded(m); if travel == nil { follow(sun: m) } else if let v = travelled(time, dt) { (m, run) = v }
         if show == nil {
             let leaning = ease(dt); if let s = strap, s.changing, !s.turn() { if stats { print("strap changed: \(s.frames) frames") }; if wanted != renderer.strap { exchange(sound: false) } }
-            if !leaning, jump == nil, travel == nil, strap?.changing != true, link != nil { smooth(false) }
+            if !leaning, jump == nil, travel == nil, strap?.changing != true, flip == nil, !over, link != nil { smooth(false) }
+            if flip != nil { drawFlip(m, time, dt); return }
+            if over {
+                jump = nil; shownDate = m.date; let seen = window.occlusionState.contains(.visible) || drawAnyway; if seen != (link != nil) { smooth(seen) }
+                let at = beating(dt); if seen { drawBack(at); if stats { log(m) } }; return
+            }
         }
         let gap = (m.date - shownDate).truncatingRemainder(dividingBy: 360)
         if let s = show {
@@ -509,12 +610,14 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     private var actions: [NSMenuItem] {
         [("Quantième à date sautante", "Plays the leap from the 15th to the 16th", #selector(playJump)),
          ("Pull the Crown", "Two days fly by. Or drag the crown yourself", #selector(demonstrateCrown)),
+         (Self.turnTitles[0].0, Self.turnTitles[0].1, #selector(turnOver)),
          ("Set the Moon on My Watch…", "Step by step, with the number of presses", #selector(openGuide))].map { title, note, action in
             let i = NSMenuItem(title: title, action: action, keyEquivalent: ""); i.target = self
             if #available(macOS 14.4, *) { i.subtitle = note }
             return i
         }
     }
+    static let turnTitles = [("Turn It Over", "The movement at work, through the glass back"), ("Turn It Back", "Dial up again")]
     private func menu() -> NSMenu {
         let m = NSMenu(); m.delegate = self
         for i in actions { m.addItem(i) }
@@ -536,8 +639,9 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
         return m
     }
     func menuNeedsUpdate(_ menu: NSMenu) {
-        slider.maxValue = Double(largest); showSize()
+        slider.maxValue = Double(largest); showSize(); warm()
         for i in menu.items {
+            if i.action == #selector(turnOver) { let t = Self.turnTitles[over ? 1 : 0]; i.title = t.0; if #available(macOS 14.4, *) { i.subtitle = t.1 } }
             if i.action == #selector(preset(_:)) { i.state = abs(CGFloat(i.tag) - diameter) < 1 ? .on : .off }
             i.submenu?.items.forEach { $0.state = Effect(rawValue: $0.title).map(on) ?? ($0.title == backdrop.tile.rawValue || backdrop.tile == .strap && $0.title == wanted.rawValue) ? .on : .off }
             i.submenu?.items.filter { $0.action == #selector(toggleShuffle) }.forEach { $0.state = shuffling ? .on : .off }
@@ -563,7 +667,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     private func showSize() { slider.doubleValue = Double(diameter); sizeLabel.stringValue = "\(Int(diameter.rounded())) pt" }
     @objc private func slide(_ s: NSSlider) { resize(to: CGFloat(s.doubleValue).rounded()) }
     @objc private func preset(_ i: NSMenuItem) { resize(to: CGFloat(i.tag)) }
-    @objc private func lay(_ i: NSMenuItem) { let d = diameter; backdrop.tile = Tile(rawValue: i.title)!; resize(to: d) }
+    @objc private func lay(_ i: NSMenuItem) { land(); let d = diameter; backdrop.tile = Tile(rawValue: i.title)!; resize(to: d) }
 
     // MARK: straps
 
@@ -579,8 +683,8 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     /// Changes the strap in view of its owner, or at once if nobody is looking.
     private func put(_ s: Strap, sound: Bool) {
         guard s != wanted else { return }
-        wanted = s; if strap?.changing == true { return }                 // it goes on after the one that is on its way
-        if let w = strap, w.occlusionState.contains(.visible) || quiet, !brisk, show == nil, renderer.base != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { exchange(sound: sound) } else { settle() }
+        wanted = s; if strap?.changing == true || flip != nil { return }                 // it goes on after the one that is on its way
+        if let w = strap, w.occlusionState.contains(.visible) || quiet, !brisk, !over, show == nil, renderer.base != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { exchange(sound: sound) } else { settle() }
     }
     private func exchange(sound: Bool) {
         guard let w = strap else { settle(); return }
@@ -594,6 +698,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
     private func settle() { strap?.finish(); if renderer.strap != wanted { renderer.strap = wanted; renderer.sunBody = nil; outdate() }; dress() }
     /// Changes the strap, putting it on if the watch was without one.
     @objc private func wear(_ i: NSMenuItem) {
+        if over, !brisk { turn { self.wear(i) }; return }; land()
         prefs.set(i.title, forKey: "strap"); prefs.set(Strap.day(now), forKey: "strapDay"); put(Strap(rawValue: i.title)!, sound: true)
         let d = diameter; backdrop.tile = .strap; resize(to: d)
     }
@@ -635,7 +740,7 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             writePNG(backdrop.picture(face: renderer.snapshot(Movement(now), size: Int(view.frame.width * 3)), scale: 3), picture.replacingOccurrences(of: ".png", with: "-\(t.rawValue).png")); clock.resume()
         }
         check(view.subviews.isEmpty && view.trackingAreas.isEmpty && view.toolTip == nil, "nothing appears on hover")
-        check(menu.items.prefix(3).map(\.title) == ["Quantième à date sautante", "Pull the Crown", "Set the Moon on My Watch…"], "right-click offers the demonstration, the crown and the moon guide")
+        check(menu.items.prefix(4).map(\.title) == ["Quantième à date sautante", "Pull the Crown", "Turn It Over", "Set the Moon on My Watch…"], "right-click offers the demonstration, the crown, the back and the moon guide")
         let full = window.screen!.frame, choose = choices.items.firstIndex { $0.title == Tile.strap.rawValue }!; choices.performActionForItem(at: choose)
         func holds() -> Bool {
             guard let s = strap else { return false }
@@ -687,12 +792,26 @@ final class DesktopClock: NSObject, NSApplicationDelegate, NSWindowDelegate, NSM
             send(.leftMouseUp, 0); wait(4) { travel == nil }; let n = Movement(now)
             check(travel == nil && renderer.crown == .zero && renderer.base!.light === base0 && shownDate == n.date && window.frame == place0 && !renderer.turning, "let go, it comes home to now, on the very same dial, and the watch has not moved")
         } else { check(false, "there is a crown") }
+        // turned over and back, on the strap and off it
+        for t in [Tile.strap, .none, .glass] {
+            choices.performActionForItem(at: choices.items.firstIndex { $0.title == t.rawValue }!); resize(to: 342); let place = window.frame, asked = Date(); menu.performActionForItem(at: 2); wait(6) { over && flip == nil }; menuNeedsUpdate(menu); let took = Date().timeIntervalSince(asked)
+            let there = over && back != nil && menu.items[2].title == "Turn It Back" && window.frame == place && (t == .strap ? strap!.behind && strap!.worn == renderer.strap && crown!.ignoresMouseEvents : strap == nil); pullCrown(); let deaf = travel == nil
+            let hz = Balance.at(0, open: 1).angle; aim(SIMD2(0.15, 0)); while ease(1.0 / 60) {}; wait(0.8) { false }; let tipped = beating(0.016).rotor; aim(.zero); while ease(1) {}
+            menu.performActionForItem(at: 2); wait(6) { !over && flip == nil }; menuNeedsUpdate(menu)
+            check(there && deaf && hz == 0 && tipped < -0.2, String(format: "%@: turned over in %.1f s, the menu says so, the crown is out of reach, and the rotor swings %.0f degrees towards the pointer", t.rawValue, took, -tipped * 180 / .pi))
+            check(!over && menu.items[2].title == "Turn It Over" && window.frame == place && (t == .strap ? !strap!.behind && !strap!.turning && !crown!.ignoresMouseEvents && holds() : strap == nil), "   and back again, on the same spot")
+        }
+        choices.performActionForItem(at: choose); menu.performActionForItem(at: 2); wait(6) { over && flip == nil }
+        let other = Strap.allCases.first { $0 != renderer.strap }!; brisk = false; straps.performActionForItem(at: straps.indexOfItem(withTitle: other.rawValue)); wait(8) { !over && renderer.strap == other && !strap!.changing }
+        check(!over && renderer.strap == other && strap!.worn == other, "a strap picked while it lies on its face turns it back first, then goes on"); brisk = true
+        menu.performActionForItem(at: 2); wait(6) { over && flip == nil }; menu.performActionForItem(at: 0); wait(6) { show != nil }
+        check(!over && show != nil, "so does the demonstration"); stage?.shut(); stage = nil; show = nil; lent = false; lend(false); smooth(false)
         resize(to: 342); let still = window.frame, wanted = CGPoint(x: still.midX - full.minX, y: full.maxY - still.midY)
         menu.performActionForItem(at: 0); let a = show?.film.scene(at: 0)
         check(show != nil && stage?.frame == full && a.map { abs($0.x - wanted.x) < 0.01 && abs($0.y - wanted.y) < 0.01 && abs($0.unit * 2.804 - 342) < 1 } == true, "the first starts the show, from exactly where the watch is")
         menu.performActionForItem(at: 0); check(show?.film.cut != nil, "choosing it again cuts it short"); check(stage!.canBecomeKey, "Escape can reach it")
         stage?.shut(); stage = nil; show = nil; smooth(false); check(window.frame == still, "the watch's window has not moved")
-        check(menu.items[2].action == #selector(openGuide) && menu.items[2].target === self, "the third opens the moon guide")
+        check(menu.items[3].action == #selector(openGuide) && menu.items[3].target === self, "the fourth opens the moon guide")
 
         let fx = menu.items.first { $0.title == "Effects" }!.submenu!, kept = Effect.allCases.map { prefs.object(forKey: $0.rawValue) }
         for (n, e) in Effect.allCases.enumerated() {

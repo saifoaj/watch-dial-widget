@@ -155,6 +155,24 @@ do {
 }
 for c in Soundtrack.Clip.allCases { let t = Soundtrack(clip: c), p = t.left.map(abs).max()!; check(p > 0.01 && p < 0.5 && t.left.last! == 0 && t.left.firstIndex { abs($0) == p }! < Int(0.02 * Soundtrack.rate), "\(c): sounds at once and dies away") }
 
+print("turning it over")
+do {
+    let go = Flip(toBack: true), home = Flip(toBack: false), all = stride(from: 0.0, to: Flip.length + 2 * Flip.hold, by: 1 / 120.0).map { $0 }, a = all.map { go.angle(at: $0)! }
+    check(a[0] == 0 && near(a.last!, .pi, 1e-3) && go.angle(at: Flip.length + 2 * Flip.hold) == nil && zip(a, a.dropFirst()).allSatisfy { $1 >= $0 }, "it goes from the dial to the back without ever stopping short or going too far")
+    check(all.allSatisfy { near(go.angle(at: $0)! + home.angle(at: $0)!, .pi, 1e-9) }, "and the same way back")
+    check(all.filter { $0 < Flip.hold || $0 > Flip.length + Flip.hold }.allSatisfy { [0, .pi].contains(go.angle(at: $0)!) }, "it stands still while the windows change over")
+    func swing(_ n: Double, from: Rotor = Rotor(), _ x: Double, _ y: Double = 0, rate: Double = 60) -> (Rotor, [Double]) { var r = from, all = [Double](); for _ in 0..<Int(n * rate) { r.step(1 / rate, leanX: x, leanY: y); all.append(r.angle) }; return (r, all) }
+    let still = swing(5, 0).0, (right, path) = swing(6, 0.15), left = swing(6, -0.15).0, deg = 180 / Double.pi
+    check(still.angle == 0 && still.speed == 0, "the rotor hangs still while nothing moves")
+    check(right.angle < -0.5 && right.angle > -0.9 && near(right.angle, -left.angle, 1e-9) && near(right.angle, Rotor.rest(0.15, 0), 0.002), String(format: "it comes to rest %.0f degrees towards the pointer, on either side", -right.angle * deg))
+    check(path.min()! < right.angle * 1.35 && path.lastIndex { abs($0 - right.angle) > 0.02 }! < 60 * 5, String(format: "swinging past to %.0f degrees first, and quiet after %.1f s", -path.min()! * deg, Double(path.lastIndex { abs($0 - right.angle) > 0.02 }!) / 60))
+    check(near(swing(1.3, 0.15, rate: 60).0.angle, swing(1.3, 0.15, rate: 120).0.angle, 0.01), "the same at 60 and at 120 frames a second")
+    var hit = Rotor(); hit.kick(60); for _ in 0..<600 { hit.step(1 / 60) }; check(abs(hit.angle) < 0.05 && hit.wound > 6, "flung right round it still ends hanging down, having wound the watch")
+    var worst = Rotor(), ok = true; for i in 0..<4000 { worst.step(i % 9 == 0 ? 0.5 : 1 / 60, leanX: sin(Double(i)), leanY: cos(Double(i) * 1.7), pushX: 1.6 * sin(Double(i) * 0.3), pushY: 1.6 * cos(Double(i) * 0.2)); ok = ok && abs(worst.angle) <= .pi && abs(worst.speed) <= 40 }; check(ok, "and nothing it is put through upsets it")
+    check((0..<16).allSatisfy { abs(Balance.at(1000 + Double($0) / 8, open: 0).angle) < 1e-6 } && near(Balance.at(1000 + 1 / 16.0, open: 0).angle * deg, 285, 0.01) && near(Balance.at(1000 + 3 / 16.0, open: 0).angle * deg, -285, 0.01), "the balance swings 285 degrees either way, through the middle on every beat of the seconds hand")
+    let t = Soundtrack(turning: 0.2), loud = t.left.indices.max { abs(t.left[$0]) < abs(t.left[$1]) }!; check(abs(t.left[loud]) > 0.01 && abs(t.left[loud]) < 0.5 && t.left.last! == 0 && Double(loud) / Soundtrack.rate < Flip.length + Flip.hold + 0.05, "its sound is soft and ends with it")
+}
+
 print("changing the strap")
 let swap = StrapChange(reach: 6.4), moments = stride(from: 0.0, to: StrapChange.length, by: 1 / 120.0).map { ($0, swap.at($0)!) }
 check(moments.first!.1 == StrapChange.Moment() && swap.at(StrapChange.length) == nil && moments.last!.1.whole == 1 && moments.last!.1.out < 0.0002, "begins and ends as one piece, with nothing left out of place")

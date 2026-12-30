@@ -110,10 +110,22 @@ static Part strap(float2 p, int style) {
     return s;
 }
 
+/// The inside of a leather strap: smooth, thin at the edges, with the seam coming through.
+static Part lining(float2 p, int style) {
+    bool top = p.y < 0, scaly = style < 3; float t = abs(p.y), w = strapHalf(t, style), x = p.x, edge = w - abs(x); Part s = { -1, 0, 0, 0 };
+    if (edge < 0 || t < 1.262f + .012f * (1 - x*x/.5f)) return s;
+    s.m = 1; s.e = 1; float inset = scaly ? .140f : .152f, pitch = scaly ? LAP / 32 : LAP / 24, from = scaly ? 1.58f : top ? 1.66f : 1.72f, a = edge - inset, b = t - from;
+    float fine = .6f * pebble(p * float2(128, 138)) + .4f * vnoise(p * 210 + 20);
+    s.z = .046f * (1 - pow(1 - saturate(edge / .046f), 2.2f)) + .010f * (1 - x*x / (w*w)) + .0008f * fine - .006f * exp(-a * a / .0005f) * smoothstep(-.05f, .02f, b); s.fibre = saturate(.36f + .30f * fine);
+    float2 catch_ = float2(abs(x - (top ? -.52f : .52f)) - .062f, abs(t - 1.395f) - .036f);          // the notch for the lever of the sprung pin
+    if (max(catch_.x, catch_.y) < 0) { s.m = 2; s.e = 0; s.fibre = 0; s.z -= .02f; return s; }
+    if (abs(a) < .04f && b > 0) stitch(s, float2(-a, (fract(b / pitch) - .5f) * pitch), pitch, .16f);
+    return s;
+}
 /// The strap's relief is worked out once, then only looked up while light is traced.
 kernel void bodyRelief(texture2d<float, access::write> Z [[texture(0)]], texture2d<float, access::write> K [[texture(1)]], constant Params &P [[buffer(0)]], uint2 id [[thread_position_in_grid]]) {
     float px = 2 * BODY_X / Z.get_width();
-    Part s = strap((float2(id) + .5f) * px - float2(BODY_X, BODY_X * Z.get_height() / Z.get_width()), wears(P));
+    float2 p = (float2(id) + .5f) * px - float2(BODY_X, BODY_X * Z.get_height() / Z.get_width()); Part s = P.sprite > 2.5f ? lining(p, wears(P)) : strap(p, wears(P));
     Z.write(s.z, id); K.write(float4(s.m / 3.f, saturate(s.e * 8 + .5f), saturate(s.fibre), 1), id);
 }
 static Part strapAt(texture2d<float> Z, texture2d<float> K, float2 p) {
@@ -184,6 +196,13 @@ static Hide hideOf(int style) {
     if (style == 5) return { float3(.0085f, .0112f, .0275f), float3(.0015f), float3(0), float3(.005f, .010f, .028f), float3(.040f, .076f, .165f), 1.05f, .17f, .62f };
     if (style == 6) return { float3(.136f, .0860f, .0690f), float3(.026f, .016f, .013f), float3(0), float3(.130f, .100f, .098f), float3(.430f, .350f, .350f), .30f, .44f, .62f };
     return { float3(.0058f, .0056f, .0057f), float3(.004f), float3(.24f), float3(.10f), float3(.24f), 1, .30f, .20f };
+}
+
+/// The inside of each strap. No picture shows it, so it is plain calf in the strap's own family of colour.
+static Hide liningOf(int style) {
+    Hide h = hideOf(style); h.crease = float3(.003f); h.fibre = 0; h.sheen = .30f; h.rough = .42f; h.fill = .62f;
+    h.scale = style == 0 ? float3(.0145f, .0138f, .0135f) : style == 1 ? float3(.120f, .0520f, .0300f) : style == 2 || style == 5 ? float3(.0190f, .0215f, .0400f) : style == 4 ? float3(.430f, .205f, .088f) : float3(.225f, .150f, .112f);
+    h.yarn *= .8f; h.twist *= .8f; return h;
 }
 
 // ---------- the steel bracelet ----------
@@ -263,21 +282,56 @@ static bool crownAt(float2 p, float pull, float angle, float soft, bool sunOnly,
     return false;
 }
 
+/// The bracelet from behind: brushed links from side to side, between them slim rounded pieces, every edge polished.
+static float steelBack(float2 p) {
+    bool top = p.y < 0; float t = abs(p.y), x = abs(p.x), W = strapHalf(t, 3), first = top ? 1.470f : 1.426f, s = t - first, f = s - LINK * floor(s / LINK), brushed = .47f * (1 + 1.0f * (brushing(p) - .5f)); if (x > W) return -1;
+    float l = brushed, out = 9, in = 9;                      // to the end away from the case, and to the end nearer it
+    if (x > .373f) {
+        if (s < 0) return brushed * mix(.10f, 1.f, smoothstep(0.f, .050f, -s));
+        out = LINK - f - .024f; in = f - .003f; if (min(out, in) < 0) return -1;
+    } else {
+        float h = f < .160f ? f + LINK : f; if (s < .129f) { h = 0; out = .129f - s; in = 9; if (out < .02f) return .10f; return brushed * 1.08f; }
+        if (h < .175f || (h > .335f && h < .380f) || h > .700f) return .004f;
+        if (h > .335f) { out = .700f - h; in = h - .380f; l *= .86f; } else return brushed * mix(.35f, 1.f, smoothstep(0.f, .018f, min(h - .175f, .335f - h)));
+    }
+    float up = top ? out : in, down = top ? in : out;       // light falls on the upper end of each piece and leaves the lower one dark
+    if (up < .092f) l = mix(.92f, .60f, smoothstep(.02f, .092f, up)) * mix(1.f, .35f, bevel(abs(up - .090f), .004f)); if (down < .070f) l = mix(.16f, .52f, smoothstep(.0f, .070f, down)) + .55f * exp(-pow((down - .034f) / .009f, 2.f));
+    l *= mix(.20f, 1.f, smoothstep(0.f, .008f, min(up, down))); { float h = f < .160f ? f + LINK : f; bool across = h > .175f && h < .335f; if (x > .373f && !across) l *= mix(.25f, 1.f, smoothstep(.373f, .383f, x)); } return l * mix(.45f, 1.f, smoothstep(0.f, .008f, W - x));
+}
+/// Light in a lug from behind: bright, with a facet at its tip.
+static float lugBack(float2 p, float u, float v, float rim) {
+    float tip = v - .80f + .10f * pow(abs(u - .35f), 2.f) * 4, l;
+    if (p.y < 0) l = mix(mix(.30f, .62f, smoothstep(.15f, .75f, v)), .90f, smoothstep(.35f, .95f, u) * smoothstep(.1f, .7f, v)); else l = mix(.90f, .97f, smoothstep(.2f, .8f, v)) - .20f * smoothstep(.55f, 0.f, v) * u;
+    if (tip > 0) l = p.y < 0 ? .84f : mix(.52f, .30f, smoothstep(0.f, .2f, tip)); l *= mix(.55f, 1.f, smoothstep(0.f, .012f, abs(tip)));
+    return mix(l, .06f, smoothstep(.020f, .010f, rim) * .85f) * mix(.45f, 1.f, smoothstep(0.f, .03f, u));
+}
+/// The levers and screws that free the strap, seen only from behind. False beside them.
+static bool leverAt(float2 p, int style, thread float &l) {
+    bool top = p.y < 0; float t = abs(p.y), x = abs(p.x); float2 q = float2(x - .713f, t - (top ? 1.290f : 1.255f)); float d = sdBox(q, float2(.058f, .050f), .022f);
+    if (d < 0) { l = (.62f + .34f * smoothstep(.04f, -.04f, p.y < 0 ? -q.y : q.y)) * mix(.18f, 1.f, smoothstep(0.f, .012f, -d)); return true; }
+    float2 c = style == 3 ? float2(x - .655f, t - (top ? 1.452f : 1.356f)) : float2(p.x - (top ? -.545f : .545f), t - 1.395f); float r = length(c), R = style == 3 ? .046f : .027f;
+    if (r < R) { float s = abs(dot(c, float2(.42f, .91f))); l = (.55f + .42f * -c.y * (top ? -1 : 1) / R) * mix(.25f, 1.f, smoothstep(0.f, .010f, R - r)); if (s < .007f && style == 3) l = .04f; return true; }
+    if (style == 3 && sdBox(float2(x - .600f, t - (top ? 1.405f : 1.352f)), float2(.058f, .028f), .004f) < 0) { l = .035f; return true; }
+    return false;
+}
+
 kernel void bodyTrace(texture2d<float, access::read_write> acc [[texture(0)]], texture2d<float> Z [[texture(1)]], texture2d<float> K [[texture(2)]], constant Params &P [[buffer(0)]],
                       constant float *table [[buffer(1)]], uint2 id [[thread_position_in_grid]]) {
     float px = 2 * BODY_X / acc.get_width(), reach = reachOf(Z);
     Rng g = { (id.x * 1973u + id.y * 9277u + P.frame * 26699u) | 1u }; g.next(); g.next();
     float4 sum = 0; bool sunOnly = P.lean.z > 0; int style = wears(P); Hide H = hideOf(style);
-    int piece = int(P.sprite + .5f); float inner = piece == 2 ? STRAPEND : 1.33f;           // 0 the whole body, 1 the lugs and crown alone, 2 the strap alone; the pieces have no shadow
+    int piece = int(P.sprite + .5f); bool behind = piece == 3; if (behind) { piece = 0; H = liningOf(style); } float inner = piece == 2 ? STRAPEND : 1.33f;           // 0 the whole body, 1 the lugs and crown alone, 2 the strap alone; the pieces have no shadow
     for (uint i = 0; i < P.spp; i++) {
         float2 p = (float2(id) + float2(g.next(), g.next())) * px - float2(BODY_X, reach);
         float r = length(p), u, v, rim; float3 c = 0; float a = 0;
         float sx = sign(p.x), sy = sign(p.y), t = abs(p.y);
         Part s = strapAt(Z, K, p);
-        if (piece != 2 && lugSide(p, u, v, rim) < 0 && r > 1.33f) {
-            c = sunOnly ? float3((sx == P.sun.w ? .10f + 1.05f * u * u : .06f) * smoothstep(1.400f, 1.46f, r)) : lugLight(p, u, v, rim) * mix(.30f, 1.f, smoothstep(1.400f, 1.432f, r)) * float3(.985f, .99f, 1.f); a = 1;
+        float lever; if (behind && r > 1.402f && leverAt(p, style, lever)) { c = sunOnly ? lever * .35f : lever; a = 1; }
+        else if (piece != 2 && lugSide(p, u, v, rim) < 0 && r > 1.33f) {
+            c = sunOnly ? float3((sx == P.sun.w ? .10f + 1.05f * u * u : .06f) * smoothstep(1.400f, 1.46f, r)) : (behind ? lugBack(p, u, v, rim) : lugLight(p, u, v, rim)) * mix(.30f, 1.f, smoothstep(1.400f, 1.432f, r)) * float3(.985f, .99f, 1.f); a = 1;
         } else if (piece != 1 && style == 3 && r > inner && t > 1.f && abs(p.x) < strapHalf(t, 3)) {
-            Steel k = steel(p); float3 v = float3(0, 0, 1); a = 1;
+            a = 1; if (behind) { float l = steelBack(p); c = max(l, .004f) * (sunOnly ? .45f : 1.f) * mix(.35f, 1.f, smoothstep(1.402f, 1.425f, r)) * float3(.985f, .99f, 1.f); if (l < 0) c = .004f; sum += float4(c, a); continue; }
+            Steel k = steel(p); float3 v = float3(0, 0, 1);
             float l = k.kind == 0 ? (sunOnly ? .001f : .0022f) : sunOnly ? steelSun(k, v, P.sun.w) : steelGlow(k, v); if (k.kind == 2) l *= 1 + 1.12f * (brushing(p) - .5f);
             c = l * mix(1.f, .84f, smoothstep(1.9f, 3.5f, t)) * (piece ? smoothstep(-.01f, .03f, r - STRAPEND) : overhang(p, 3)) * float3(.985f, .99f, 1.f);
         } else if (piece != 1 && style != 3 && s.m > 0 && r > inner) {
@@ -293,14 +347,14 @@ kernel void bodyTrace(texture2d<float, access::read_write> acc [[texture(0)]], t
             if (style > 3 && s.m == 1) base *= (.60f + .80f * s.fibre) * mix(.22f, 1.f, smoothstep(.004f, .016f, strapHalf(t, style) - abs(p.x)));      // uneven dye, and edges painted dark
             float ao = s.m == 1 ? mix(.35f, 1.f, smoothstep(0.f, .018f, s.e)) : s.m == 2 ? mix(.95f, .30f, smoothstep(-.010f, 0.f, s.e)) : 1;
             float side = smoothstep(0.f, .03f, strapHalf(t, style) - abs(p.x)) * .8f + .2f;
-            c = (base * irr + spec) * ao * side * (piece ? .22f + .78f * smoothstep(0.f, .07f, r - STRAPEND) : overhang(p, style)); a = 1;      // by itself, its end is seen to be rolled over
+            c = (base * irr + spec) * ao * side * (piece ? .22f + .78f * smoothstep(0.f, .07f, r - STRAPEND) : behind ? mix(.25f, 1.f, smoothstep(1.402f, 1.47f, r)) : overhang(p, style)); a = 1;      // by itself, its end is seen to be rolled over
         } else if (piece != 2) {
-            if (crownAt(p, 0, 0, 0, sunOnly, P.sun.w, table, g, c)) a = 1;
+            if (crownAt(behind ? float2(-p.x, p.y) : p, 0, 0, 0, sunOnly, behind ? -P.sun.w : P.sun.w, table, g, c)) a = 1;
         }
         if (piece) { sum += float4(min(c, 6.f), a); continue; }
         if (a == 0 && abs(p.x) < .73f && t > 1.1f && t < (p.y < 0 ? 1.50f : 1.68f)) { c = sunOnly ? 0.f : .004f; a = 1; }     // the slit between strap and lug
         if (a == 0) {                                                                                // soft shadow on whatever lies beneath
-            a = cast(outline(p - CAST, style), outline(p, style));
+            a = behind ? cast(outline((p - CAST) * float2(-1, 1), style), outline(p * float2(-1, 1), style)) : cast(outline(p - CAST, style), outline(p, style));
         }
         sum += float4(min(c, 6.f), a);
     }

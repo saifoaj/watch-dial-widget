@@ -12,6 +12,7 @@ struct Signature: Decodable {
     let flourishWidth: CGFloat
     let emblem: String            // filled, relative to emblemY
     let emblemY: CGFloat
+    let back: Inscription?
 
     static func load(_ url: URL?) -> Signature? {
         guard let url, let d = try? Data(contentsOf: url) else { return nil }
@@ -80,6 +81,18 @@ struct Artwork {
                 let t = CGAffineTransform(translationX: sin(a) * radius, y: -cos(a) * radius).rotated(by: a - .pi).translatedBy(x: -q.advance / 2, y: 0)
                 p.addPath(o, transform: t)
             }
+            s += q.advance + track
+        }
+        return p
+    }
+
+    /// Text along the top of a circle, reading left to right, feet inward; degrees clockwise from 12.
+    static func topArc(_ g: [Glyph], radius: CGFloat, from a0: CGFloat, to a1: CGFloat) -> CGPath {
+        let natural = g.reduce(0) { $0 + $1.advance }, span = (a1 - a0) * .pi / 180 * radius, track = (span - natural) / CGFloat(max(g.count - 1, 1))
+        let p = CGMutablePath(); var s: CGFloat = 0
+        for q in g {
+            let a = a0 * .pi / 180 + (s + q.advance / 2) / radius
+            if let o = q.path { p.addPath(o, transform: CGAffineTransform(translationX: sin(a) * radius, y: -cos(a) * radius).rotated(by: a).translatedBy(x: -q.advance / 2, y: 0)) }
             s += q.advance + track
         }
         return p

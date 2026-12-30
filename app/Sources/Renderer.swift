@@ -27,7 +27,8 @@ final class Renderer {
     let device = MTLCreateSystemDefaultDevice()!
     private let queue: MTLCommandQueue, bakeQueue: MTLCommandQueue
     private let build, trace, resolve, bodyRelief, bodyTrace, facets: MTLComputePipelineState
-    private let quad, bodyQuad, swapQuad, stageQuad, sparks: MTLRenderPipelineState
+    private let quad, bodyQuad, swapQuad, stageQuad, sparks, backQuad, turnQuad: MTLRenderPipelineState
+    private let carve, backTrace, backFacets, rotorField: MTLComputePipelineState, signature: Signature?
     private let art: Artwork, applied: MTLTexture, table: MTLBuffer
     private let reliefSize: Int, bakeSize: Int
     private(set) var base: Dial?
@@ -50,7 +51,7 @@ final class Renderer {
         self.reliefSize = reliefSize; self.bakeSize = bakeSize
         dark = Self.texture(device, .rgba8Unorm, 1, .shaderRead, .shared); dark.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: [UInt32(0)], bytesPerRow: 4)
         queue = device.makeCommandQueue()!; bakeQueue = device.makeCommandQueue()!
-        let source = try ["Dial", "Body", "Stage"].map { try String(contentsOf: resources.appendingPathComponent($0 + ".metal"), encoding: .utf8) }.joined(separator: "\n")
+        let source = try ["Dial", "Body", "Stage", "Back"].map { try String(contentsOf: resources.appendingPathComponent($0 + ".metal"), encoding: .utf8) }.joined(separator: "\n")
         let lib = try device.makeLibrary(source: source, options: nil)
         let dev = device
         func k(_ n: String) throws -> MTLComputePipelineState { try dev.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
@@ -61,7 +62,8 @@ final class Renderer {
             if adds { c.isBlendingEnabled = true; c.sourceRGBBlendFactor = .one; c.destinationRGBBlendFactor = .one; c.sourceAlphaBlendFactor = .zero; c.destinationAlphaBlendFactor = .one }
             return try dev.makeRenderPipelineState(descriptor: d)
         }
-        quad = try q("quadF"); bodyQuad = try q("bodyF"); swapQuad = try q("swapF"); stageQuad = try q("stageF"); sparks = try q("sparkF", vertex: "sparkV", adds: true)
+        quad = try q("quadF"); bodyQuad = try q("bodyF"); swapQuad = try q("swapF"); stageQuad = try q("stageF"); sparks = try q("sparkF", vertex: "sparkV", adds: true); backQuad = try q("backF"); turnQuad = try q("turnF")
+        carve = try k("carve"); backTrace = try k("backTrace"); backFacets = try k("backFacets"); rotorField = try k("rotorField"); self.signature = signature
         art = Artwork(n: reliefSize, signature: signature)
         applied = Self.texture(device, .r32Float, reliefSize, .shaderRead, .shared)
         let sd = art.appliedDistance()
@@ -164,7 +166,7 @@ final class Renderer {
         if sunDial != nil { P.sun = SIMD4(light.sun * day, light.side) }
     }
 
-    enum Piece: Float { case whole = 0, casing, strap }
+    enum Piece: Float { case whole = 0, casing, strap, behind }
     /// What a change of strap is drawn from, the low sun's share of each last.
     struct Pieces { var whole, strap, casing: MTLTexture; var wholeSun, strapSun, casingSun: MTLTexture? }
     func pieces(width: Int, strap s: Strap, sunFrom side: Float?, casing: (MTLTexture, MTLTexture?)? = nil) -> Pieces {
@@ -192,8 +194,9 @@ final class Renderer {
         let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false); t.usage = [.renderTarget, .shaderRead]; t.storageMode = .shared
         let tex = device.makeTexture(descriptor: t)!; drawBody(body, to: tex, rect: rect, wait: true, asLit: asLit); return Self.image(tex)
     }
-    func drawBody(_ body: MTLTexture, to tex: MTLTexture, present: CAMetalDrawable? = nil, rect: SIMD4<Float>, wait: Bool = false, asLit: Bool = true) {
-        var P = Params(); P.exposure = exposure; P.rect = rect; P.lean.w = strap.index; if asLit { shine(&P); if sunBody == nil { P.sun.x = 0 } }
+    func drawBody(_ body: MTLTexture, behind: Bool = false, sun: MTLTexture? = nil, to tex: MTLTexture, present: CAMetalDrawable? = nil, rect: SIMD4<Float>, wait: Bool = false, asLit: Bool = true) {
+        let sunBody = behind ? sun : self.sunBody
+        var P = Params(); P.exposure = exposure; P.rect = rect; P.lean.w = strap.index; if asLit { shine(&P); if sunBody == nil { P.sun.x = 0 } else { P.sun = SIMD4(light.sun, light.side) }; if behind { P.lean.x = 0; P.lean.y = 0; P.crown = .zero } }
         let cb = queue.makeCommandBuffer()!, r = MTLRenderPassDescriptor(); r.colorAttachments[0].texture = tex; r.colorAttachments[0].loadAction = .clear; r.colorAttachments[0].storeAction = .store
         let e = cb.makeRenderCommandEncoder(descriptor: r)!; e.setRenderPipelineState(bodyQuad); e.setVertexBytes(&P, length: MemoryLayout<Params>.stride, index: 0)
         e.setFragmentBytes(&P, length: MemoryLayout<Params>.stride, index: 0); e.setFragmentBuffer(table, offset: 0, index: 1); e.setFragmentTexture(body, index: 1); e.setFragmentTexture(sunBody ?? dark, index: 3); e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4); e.endEncoding()
@@ -286,5 +289,87 @@ final class Renderer {
         let tex = device.makeTexture(descriptor: t)!
         draw(m, date: m.date, sweep: sweep, run: run, from: other, to: tex, wait: true, hands: hands, sprite: sprite, rect: rect, asLit: asLit)
         return Self.image(tex)
+    }
+
+    // MARK: the back
+
+    /// The back of the watch with its light traced, all but what moves.
+    struct Back { let light: MTLTexture, facets: MTLTexture, over: MTLTexture, rotor: MTLTexture; var sun: MTLTexture? = nil, side: Float = 0 }
+    /// How the moving parts stand; angles in radians, `blur` and `swing` what the rotor and the balance cross during the frame. Mirrors `Beating` in Back.metal.
+    struct Beating { var rotor: Float = 0, blur: Float = 0, balance: Float = 0, swing: Float = 0, wheel: Float = 0, spare: Float = 0, spare2 = SIMD2<Float>() }
+    private struct Relief { let H: MTLTexture, M: MTLTexture, stamps: MTLBuffer, lines: MTLBuffer }
+    private func relief() -> Relief {
+        let w = Works(signature), n = reliefSize, H = Self.texture(device, .r32Float, n, [.shaderRead, .shaderWrite], .private), M = Self.texture(device, .r16Uint, n, [.shaderRead, .shaderWrite], .private)
+        let stamps = device.makeBuffer(bytes: w.stamps, length: w.stamps.count * MemoryLayout<Stamp>.stride)!, lines = device.makeBuffer(bytes: w.lines, length: w.lines.count * 16)!, k = Float(n) / 2.92
+        let cb = bakeQueue.makeCommandBuffer()!, e = cb.makeComputeCommandEncoder()!; e.setComputePipelineState(carve); e.setTexture(H, index: 0); e.setTexture(M, index: 1); e.setBuffer(lines, offset: 0, index: 1)
+        for (i, s) in w.stamps.enumerated() {
+            let x = max(0, Int((s.box.x + 1.46) * k) - 2), y = max(0, Int((s.box.y + 1.46) * k) - 2), wide = Int((s.box.z - s.box.x) * k) + 5, high = Int((s.box.w - s.box.y) * k) + 5; var at = SIMD4<UInt32>(UInt32(x), UInt32(y), UInt32(i), 0)
+            e.setBuffer(stamps, offset: i * MemoryLayout<Stamp>.stride, index: 0); e.setBytes(&at, length: 16, index: 2); e.dispatchThreads(MTLSize(width: wide, height: high, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+        }
+        e.endEncoding(); cb.commit(); return Relief(H: H, M: M, stamps: stamps, lines: lines)
+    }
+    private var carved: Relief?
+    /// The relief is large and wanted only while light is traced over it.
+    func forgetRelief() { carved = nil }
+    /// Slow, like `bake`; call off the main thread. `gently` leaves the graphics chip free between short pieces of work.
+    func bakeBack(samples: Int, sunFrom side: Float? = nil, gently: Bool = false) -> Back {
+        let r = carved ?? relief(); carved = r; let n = bakeSize, acc = Self.texture(device, .rgba32Float, n, [.shaderRead, .shaderWrite, .renderTarget], .private), out = Self.texture(device, .rgba16Float, n, [.shaderRead, .shaderWrite], .private, mips: true)
+        let F = Self.texture(device, .rgba8Snorm, n, [.shaderRead, .shaderWrite], .private, mips: true), O = Self.texture(device, .r8Unorm, n, [.shaderRead, .shaderWrite], .private, mips: true), R = Self.texture(device, .rgba16Float, 1024, [.shaderRead, .shaderWrite], .private)
+        let per = gently ? 1 : 4; var P = Params(); P.spp = UInt32(per); if let side { P.sun.w = side; P.lean.z = 1 }
+        let clear = MTLRenderPassDescriptor(); clear.colorAttachments[0].texture = acc; clear.colorAttachments[0].loadAction = .clear; clear.colorAttachments[0].storeAction = .store; clear.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        var cb = bakeQueue.makeCommandBuffer()!; cb.makeRenderCommandEncoder(descriptor: clear)!.endEncoding()
+        func go(_ p: MTLComputePipelineState, _ t: [MTLTexture], _ n: Int) {
+            let e = cb.makeComputeCommandEncoder()!; e.setComputePipelineState(p); for (i, x) in t.enumerated() { e.setTexture(x, index: i) }; e.setBytes(&P, length: MemoryLayout<Params>.stride, index: 0); e.setBuffer(r.stamps, offset: 0, index: 1)
+            e.dispatchThreads(MTLSize(width: n, height: n, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1)); e.endEncoding()
+        }
+        if side == nil {
+            go(backFacets, [r.H, r.M, F, O], n); let shape = Self.rotorLines(signature), lines = device.makeBuffer(bytes: shape.0 + shape.1, length: (shape.0.count + shape.1.count) * 16)!; var at = SIMD4<UInt32>(0, UInt32(shape.0.count), UInt32(shape.0.count), UInt32(shape.1.count))
+            let e = cb.makeComputeCommandEncoder()!; e.setComputePipelineState(rotorField); e.setTexture(R, index: 0); e.setBuffer(lines, offset: 0, index: 1); e.setBytes(&at, length: 16, index: 2); e.dispatchThreads(MTLSize(width: 1024, height: 1024, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1)); e.endEncoding()
+        }
+        cb.commit(); let frames = max(1, samples / per)
+        for f in 1...frames { cb = bakeQueue.makeCommandBuffer()!; P.frame = UInt32(f); go(backTrace, [acc, r.H, r.M], n); cb.commit(); if gently || f % 2 == 0 { cb.waitUntilCompleted() }; if gently { usleep(2000) } }
+        cb = bakeQueue.makeCommandBuffer()!; P.frame = UInt32(frames); go(resolve, [acc, out], n); let b = cb.makeBlitCommandEncoder()!; b.generateMipmaps(for: out); if side == nil { b.generateMipmaps(for: F); b.generateMipmaps(for: O) }; b.endEncoding(); cb.commit(); cb.waitUntilCompleted()
+        if let e = cb.error { FileHandle.standardError.write(Data("back failed: \(e)\n".utf8)) }
+        return Back(light: out, facets: F, over: O, rotor: R)
+    }
+    private static func rotorLines(_ s: Signature?) -> ([SIMD4<Float>], [SIMD4<Float>]) { let r = Works.rotor(s); return (r.body, r.windows) }
+    func drawBack(_ b: Back, _ at: Beating, to tex: MTLTexture, present: CAMetalDrawable? = nil, rect: SIMD4<Float> = .zero, wait: Bool = false) {
+        var P = Params(), B = at; P.exposure = exposure; P.rect = rect; shine(&P); if b.sun == nil || b.side != light.side { P.sun.x = 0 } else { P.sun = SIMD4(light.sun, light.side) }
+        let cb = queue.makeCommandBuffer()!, r = MTLRenderPassDescriptor(); r.colorAttachments[0].texture = tex; r.colorAttachments[0].loadAction = .clear; r.colorAttachments[0].storeAction = .store; r.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        let e = cb.makeRenderCommandEncoder(descriptor: r)!; e.setRenderPipelineState(backQuad); e.setVertexBytes(&P, length: MemoryLayout<Params>.stride, index: 0); e.setFragmentBytes(&P, length: MemoryLayout<Params>.stride, index: 0); e.setFragmentBytes(&B, length: MemoryLayout<Beating>.stride, index: 1)
+        for (i, t) in [b.light, b.sun ?? dark, b.facets, b.over, b.rotor].enumerated() { e.setFragmentTexture(t, index: i) }
+        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4); e.endEncoding(); if let present { cb.present(present) }
+        cb.commit(); if wait { cb.waitUntilCompleted(); cost = cb.gpuEndTime - cb.gpuStartTime }
+    }
+    /// Nothing at all, so that what lies below is seen.
+    func blank(_ d: CAMetalDrawable) {
+        let cb = queue.makeCommandBuffer()!, r = MTLRenderPassDescriptor(); r.colorAttachments[0].texture = d.texture; r.colorAttachments[0].loadAction = .clear; r.colorAttachments[0].storeAction = .store; r.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        cb.makeRenderCommandEncoder(descriptor: r)!.endEncoding(); cb.present(d); cb.commit()
+    }
+    /// What a turn is drawn from: the body from the front and from behind, the low sun's share of each last.
+    struct Sides { var front: MTLTexture?, frontSun: MTLTexture?, behind: MTLTexture?, behindSun: MTLTexture? }
+    private var faces: (dial: MTLTexture, movement: MTLTexture)?
+    /// One frame of the watch turning over, `angle` as the frame opens and closes. `disc` is how many pixels the dial's own canvas is wide.
+    func drawTurn(_ m: Movement, date: Double, _ b: Back, _ at: Beating, _ s: Sides, angle: (Double, Double), disc: Int, shadow: Bool = true, to tex: MTLTexture, present: CAMetalDrawable? = nil, rect: SIMD4<Float> = .zero, wait: Bool = false) {
+        if faces?.dial.width != disc { func t() -> MTLTexture { Self.texture(device, .bgra8Unorm, disc, [.renderTarget, .shaderRead], .private, mips: true) }; faces = (t(), t()) }
+        let f = faces!, mid = (angle.0 + angle.1) / 2, resting = lean; var spent = 0.0; defer { lean = resting }
+        func slide(_ most: Double) -> SIMD2<Float> { SIMD2(resting.x + Float(min(most, max(-most, abs(cos(mid)) < 0.01 ? 0 : tan(mid)))), resting.y) }; lean = slide(0.45)          // what it mirrors slides as it turns
+        if cos(angle.0) > -0.05 || cos(angle.1) > -0.05 { draw(m, date: date, to: f.dial, wait: wait); if wait { spent += cost } }; if cos(angle.0) < 0.05 || cos(angle.1) < 0.05 { lean = slide(0.12); drawBack(b, at, to: f.movement, wait: wait); if wait { spent += cost } }; lean = slide(0.30)
+        var P = Params(), S = SIMD4(Float(angle.0), Float(angle.1), s.front == nil ? 1 : 0, shadow ? 1 : 0); P.exposure = exposure; P.rect = rect; shine(&P); P.crown = .zero
+        P.sun = s.frontSun == nil && s.behindSun == nil ? SIMD4(0, 0, 0, 1) : SIMD4(light.sun, light.side)
+        let cb = queue.makeCommandBuffer()!, mip = cb.makeBlitCommandEncoder()!; mip.generateMipmaps(for: f.dial); mip.generateMipmaps(for: f.movement); mip.endEncoding()
+        let r = MTLRenderPassDescriptor(); r.colorAttachments[0].texture = tex; r.colorAttachments[0].loadAction = .clear; r.colorAttachments[0].storeAction = .store; r.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        let e = cb.makeRenderCommandEncoder(descriptor: r)!; e.setRenderPipelineState(turnQuad); e.setVertexBytes(&P, length: MemoryLayout<Params>.stride, index: 0); e.setFragmentBytes(&P, length: MemoryLayout<Params>.stride, index: 0); e.setFragmentBytes(&S, length: 16, index: 1)
+        for (i, t) in [f.dial, s.front ?? dark, s.frontSun ?? dark, f.movement, s.behind ?? dark, s.behindSun ?? dark].enumerated() { e.setFragmentTexture(t, index: i) }
+        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4); e.endEncoding(); if let present { cb.present(present) }
+        cb.commit(); if wait { cb.waitUntilCompleted(); cost = cb.gpuEndTime - cb.gpuStartTime + spent }
+    }
+    func turnPicture(_ m: Movement, _ b: Back, _ at: Beating, _ s: Sides, angle: (Double, Double), disc: Int, width: Int, height: Int, rect: SIMD4<Float>) -> CGImage {
+        let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false); t.usage = [.renderTarget, .shaderRead]; t.storageMode = .shared
+        let tex = device.makeTexture(descriptor: t)!; drawTurn(m, date: m.date, b, at, s, angle: angle, disc: disc, to: tex, rect: rect, wait: true); return Self.image(tex)
+    }
+    func backPicture(_ b: Back, _ at: Beating, size: Int, rect: SIMD4<Float> = .zero) -> CGImage {
+        let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: size, height: size, mipmapped: false); t.usage = [.renderTarget, .shaderRead]; t.storageMode = .shared
+        let tex = device.makeTexture(descriptor: t)!; drawBack(b, at, to: tex, rect: rect, wait: true); return Self.image(tex)
     }
 }

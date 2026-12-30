@@ -20,6 +20,14 @@ or endorsed by any watchmaker.
 - It wears a different strap every day: black, brown or navy alligator, tan, navy or taupe calfskin, or a
   steel bracelet of polished and brushed links. Each has its own grain, stitching and shine, and all seven come
   round every week. Right-click > Strap picks one for the day, or for good with the daily change switched off.
+- A strap is changed in front of you: the old one unclips and slides off the screen, the next slides in and
+  clicks on.
+- The crown works. Drag it, or scroll over it, and the hands, date, day, month and moon run through time, with
+  a tick for every step; let go and they run back to now. Right-click > Pull the Crown shows it by itself.
+- Right-click > Turn It Over turns the watch on its face, as a solid thing with thickness, lugs and edges, to
+  show the movement through the glass back: striped bridges, blued screws, rubies, a balance that swings four
+  times a second in step with the seconds hand, and a gold rotor that hangs from its axis, swings when
+  the watch leans or is dragged about, and winds the wheels it drives. The same item turns it back.
 - Right-click also plays the *quantième à date sautante* as a short film. The watch lifts off the
   desktop to the middle of a blacked-out screen, a light runs round the bezel and across the dial,
   and the camera closes in as the hand goes up to 31, quickly through 1 to 10, slower

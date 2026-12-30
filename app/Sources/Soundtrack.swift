@@ -54,6 +54,14 @@ struct Soundtrack {
         finish()
     }
 
+    /// The watch turned over: a breath of air, and its case set down softly.
+    init(turning pan: Double) {
+        let down = Flip.hold + Flip.length, n = Int((down + 0.6) * Self.rate); left = Array(repeating: 0, count: n); right = left; sendL = left; sendR = left
+        air(from: Flip.hold + 0.16, lasting: 0.74, level: 0.030, low: 280, high: 820, pan: pan - 0.15, to: pan + 0.15)
+        strike(down - 0.10, [(205, 0.7, 0.022), (118, 0.6, 0.032), (1640, 0.10, 0.006), (2900, 0.06, 0.004)], grain: 0.12, 0.0016, level: 0.085, pan: pan, send: 0.08)
+        finish()
+    }
+
     private mutating func random() -> Double { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return Double(seed) / Double(UInt32.max) }
     private static func sides(_ pan: Double) -> (Float, Float) { let a = (min(1, max(-1, pan)) + 1) * .pi / 4; return (Float(cos(a) * 1.414), Float(sin(a) * 1.414)) }
 

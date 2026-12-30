@@ -67,6 +67,34 @@ if let out = option("--turned"), let to = option("--to").flatMap({ s -> Date? in
     }
     put(r.snapshot(n, size: side, run: Double(option("--run") ?? "") ?? 0, asLit: true), out); print(String(format: "drawn in %.2f ms", r.cost * 1000)); r.crown = .zero; put(plain, out.replacingOccurrences(of: ".png", with: "-whole.png")); exit(0)
 }
+if let out = option("--back") {
+    // the back of the watch; `--rotor` and `--balance` in degrees, `--rect x,y,half` for a part of it
+    let r = try Renderer(resources: resources, signature: signature), t0 = Date(), b = r.bakeBack(samples: Int(option("--spp") ?? "64")!); print(String(format: "back %.2f s", Date().timeIntervalSince(t0))); light(r, Movement(instant ?? Date()), samples: 16)
+    var at = Renderer.Beating(); at.rotor = Float(option("--rotor") ?? "0")! * .pi / 180; at.balance = Float(option("--balance") ?? "0")! * .pi / 180; at.swing = Float(option("--swing") ?? "0")! * .pi / 180
+    let k = (option("--rect") ?? "").split(separator: ",").compactMap { Float($0) }; let size = Int(option("--size") ?? "1500")!, face = r.backPicture(b, at, size: size, rect: k.count == 3 ? SIMD4(k[0], k[1], k[2], k[2]) : .zero); print(String(format: "drawn in %.2f ms", r.cost * 1000))
+    guard let reach = option("--reach").flatMap(Float.init) else { writePNG(face, out); exit(0) }
+    wear(r); r.lean = .zero; let u = Float(size) / 2.92, w = Int(3.5 * u), h = Int(2 * reach * u), t1 = Date(), behind = r.bakeBody(width: w, piece: .behind); print(String(format: "body from behind %.0f ms", Date().timeIntervalSince(t1) * 1000))
+    let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    c.draw(r.bodyPicture(behind, width: w, height: h, rect: SIMD4(0, 0, 1.75, reach)), in: CGRect(x: 0, y: 0, width: w, height: h)); c.draw(face, in: CGRect(x: (w - size) / 2, y: (h - size) / 2, width: size, height: size)); writePNG(c.makeImage()!, out); exit(0)
+}
+if let dir = option("--turn") {
+    // the watch turning over, frames at `--at` degrees, `--size` pixels to a dial unit, and what the frames cost at the size of the desktop
+    let r = try Renderer(resources: resources, signature: signature), m = Movement(instant ?? Date()); wear(r); r.use(r.bake(m, samples: 128)); let b = r.bakeBack(samples: 64), u = Double(option("--size") ?? "") ?? 127, reach = Double(option("--reach") ?? "") ?? 2.4, w = Int(3.5 * u), h = Int(2 * reach * u), bare = args.contains("--bare")
+    let s = Renderer.Sides(front: bare ? nil : r.bakeBody(width: w), behind: bare ? nil : r.bakeBody(width: w, piece: .behind)); var at = Renderer.Beating(); at.balance = 0.6
+    for d in (option("--at") ?? "").split(separator: ",").compactMap({ Double($0) }) { let a = d * .pi / 180; writePNG(r.turnPicture(m, b, at, s, angle: (a, a), disc: Int(2.92 * u), width: w, height: h, rect: SIMD4(0, 0, 1.75, Float(reach))), "\(dir)/turn-\(Int(d)).png") }
+    if !bare {          // at rest it must look as the two windows do together, or the change between them shows
+        let f = Renderer.Sides(front: r.bakeBody(width: 890), behind: r.bakeBody(width: 890, piece: .behind)), W = 890, H = 1300, D = 742, rect = SIMD4<Float>(0, 0, 1.75, Float(H) / Float(W) * 1.75)
+        func bytes(_ i: [CGImage]) -> [UInt8] {
+            var d = [UInt8](repeating: 0, count: W * H * 4); d.withUnsafeMutableBytes { let c = CGContext(data: $0.baseAddress, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!; c.setFillColor(red: 0.45, green: 0.55, blue: 0.7, alpha: 1); c.fill(CGRect(x: 0, y: 0, width: W, height: H)); for x in i { c.draw(x, in: CGRect(x: (W - x.width) / 2, y: (H - x.height) / 2, width: x.width, height: x.height)) } }; return d
+        }
+        for (name, a, still) in [("dial up", 0.0, [r.bodyPicture(f.front!, width: W, height: H, rect: rect), r.snapshot(m, size: D)]), ("dial down", Double.pi, [r.bodyPicture(f.behind!, width: W, height: H, rect: rect), r.backPicture(b, at, size: D)])] {
+            let x = bytes([r.turnPicture(m, b, at, f, angle: (a, a), disc: D, width: W, height: H, rect: rect)]), y = bytes(still), d = zip(x, y).map { abs(Int($0) - Int($1)) }
+            print(String(format: "at rest, %@: differs by %.2f on average, %d at most, %d of %d pixels by more than 12", name, Double(d.reduce(0, +)) / Double(d.count), d.max()!, stride(from: 0, to: d.count, by: 4).filter { max(d[$0], d[$0 + 1], d[$0 + 2]) > 12 }.count, W * H))
+        }
+    }
+    let film = Flip(toBack: true); var costs = [Double](), last = 0.0; for i in 0..<Int((Flip.length + 2 * Flip.hold) * 120) { let a = film.angle(at: Double(i) / 120)!; _ = r.turnPicture(m, b, at, s, angle: (a, a + (a - last) / 2), disc: 742, width: 890, height: 3928, rect: SIMD4(0, 0, 1.75, 7.73)); last = a; costs.append(r.cost * 1000) }
+    let sorted = costs.sorted(); print(String(format: "%d frames at 890 x 3928: graphics time median %.2f ms, slowest %.2f ms", costs.count, sorted[costs.count / 2], sorted.last!)); exit(0)
+}
 if let out = option("--strap-track") { let t = Soundtrack(changeTo: Strap(rawValue: option("--strap") ?? "") ?? .tan, from: .black, pan: 0.2); try t.wav.write(to: URL(fileURLWithPath: out)); exit(0) }
 if let out = option("--track") {
     let m = Movement(instant ?? Date()), t0 = Date(), t = Soundtrack(show: Show(demo: Quantieme(from: m.date, today: m.date), x: 1200, y: 400, unit: 120, width: 1512, height: 982, strap: true), beat: 0.05, pan: 0.5)
