@@ -7,18 +7,23 @@ import CoreImage
 struct DemoScript {
     static let fps = 60.0
     // when things happen, in seconds
-    static let zoom = 0.9, pointer = 2.3, press = 6.3, drop = 9.95
-    static let menuDate = 11.45, leapFilm = 12.45, menuStrap = 20.15, straps = [21.65, 23.15, 24.65], menuTurn = 26.35, over = 27.25, back = 32.55, away = 33.75, length = 36.0
+    static let pointer = 0.8, grab = 1.85, carry = 3.5, zoom = 5.40, press = 8.7, drop = 12.35
+    static let menuDate = 13.85, show = 14.85, menuStrap = 26.25, straps = [27.75, 29.25, 30.75], menuTurn = 32.45, over = 33.35, back = 38.35, away = 39.55, length = 41.6
     static let worn: [Strap] = [.taupe, .steel, .navy, .black]
     /// The desktop in points, and where the watch lies on it.
-    static let screen = CGSize(width: 1512, height: 982), watch = CGPoint(x: 300, y: 500), unit = 356 / 2.804
-    static var leap: Double { leapFilm + Quantieme.leapStart }
+    static let screen = CGSize(width: 1512, height: 982), home = CGPoint(x: 300, y: 500), unit = 356 / 2.804
+    static var leap: Double { show + Show.leapEnd - Quantieme.leap }
+    static var showEnd: Double { show + Show.length }
+    /// It is picked up and carried once round the desktop, across and up and down.
+    static func watch(_ t: Double) -> CGPoint {
+        let x = min(1, max(0, (t - grab - 0.10) / carry)), a = 2 * Double.pi * x * x * (3 - 2 * x); return CGPoint(x: home.x + 268 * (1 - cos(a)), y: home.y - 165 * sin(a))
+    }
 
     static func ease(_ x: Double) -> Double { let t = min(1, max(0, x)); return t * t * t * (t * (6 * t - 15) + 10) }
 
     /// The camera: the point of the desktop in the middle of the picture, and pixels to a point.
     private static let shots: [(at: Double, over: Double, x: Double, y: Double, scale: Double)] = [
-        (0, 0, 756, 500, 0.60), (zoom, 1.5, 300, 491, 1.956), (5.3, 1.0, 318, 500, 2.30), (10.7, 0.8, 300, 491, 1.956), (leapFilm + 1.6, 2.6, 300, 548, 3.0), (leap + 0.75, 1.0, 320, 491, 1.956),
+        (0, 0, 756, 500, 0.60), (0.75, 1.1, 566, 500, 1.0), (zoom, 1.2, 300, 491, 1.956), (press - 1.0, 1.0, 318, 500, 2.30), (drop + 0.75, 0.8, 300, 491, 1.956), (showEnd, 0.4, 320, 491, 1.956),
         (menuTurn - 0.3, 0.3, 300, 491, 1.956), (over + 0.75, 1.5, 300, 500, 2.75), (back - 0.55, 1.1, 300, 491, 1.956), (away, 1.4, 756, 500, 0.60)]
     static func camera(_ t: Double) -> (x: Double, y: Double, scale: Double) {
         var c = (x: shots[0].x, y: shots[0].y, scale: shots[0].scale)
@@ -32,24 +37,26 @@ struct DemoScript {
 
     /// The pointer goes from place to place as a hand does: it sets off, and arrives, gently.
     private static let path: [(at: Double, x: Double, y: Double)] = [
-        (pointer, 640, 800), (3.0, 455, 640), (3.7, 460, 340), (4.4, 190, 300), (5.1, 150, 640), (6.0, 493, 508), (press + 0.15, 493, 508), (press + 1.05, 493, 452), (press + 1.10, 493, 450), (press + 1.90, 494, 125), (press + 2.15, 494, 125), (press + 3.30, 490, 880), (drop + 0.15, 490, 880),
-        (menuDate - 0.1, 175, 330), (menuDate + 0.12, 175, 330), (menuDate + 0.62, 262, 0), (leapFilm - 0.1, 262, 0), (leapFilm + 1.2, 560, 860), (menuStrap - 0.65, 560, 860),
+        (pointer, 760, 1040), (grab - 0.15, 345, 585), (grab + 0.10, 345, 585), (grab + carry + 0.25, 345, 585), (6.1, 455, 640), (6.7, 460, 340), (7.3, 190, 300), (7.9, 150, 640), (press - 0.3, 493, 508), (press + 0.15, 493, 508), (press + 1.05, 493, 452), (press + 1.10, 493, 450), (press + 1.90, 494, 125), (press + 2.15, 494, 125), (press + 3.30, 490, 880), (drop + 0.15, 490, 880),
+        (menuDate - 0.1, 175, 330), (menuDate + 0.12, 175, 330), (menuDate + 0.62, 262, 0), (showEnd - 0.15, 262, 0),
         (menuStrap - 0.05, 128, 330), (menuStrap + 0.10, 128, 330), (menuStrap + 0.55, 210, 1), (menuStrap + 0.68, 210, 1), (menuStrap + 1.15, 450, 2), (straps[0] - 0.1, 450, 2), (straps[0] + 0.9, 545, 800), (menuTurn - 0.5, 545, 800),
-        (menuTurn - 0.05, 175, 330), (menuTurn + 0.10, 175, 330), (menuTurn + 0.60, 262, 3), (over - 0.05, 262, 3), (over + 1.0, 440, 640), (over + 1.9, 170, 650), (over + 2.8, 430, 560), (over + 3.7, 165, 600), (over + 4.6, 420, 690), (back + 0.9, 560, 900), (away + 0.8, 700, 1040)]
+        (menuTurn - 0.05, 175, 330), (menuTurn + 0.10, 175, 330), (menuTurn + 0.60, 262, 3), (over - 0.05, 262, 3), (over + 1.0, 440, 640), (over + 1.9, 170, 650), (over + 2.8, 430, 560), (over + 3.7, 165, 600), (over + 4.5, 420, 690), (back + 0.9, 560, 900), (away + 0.8, 700, 1040)]
     /// Rows of the menu that the pointer goes for are written as small numbers above.
     static func hand(_ t: Double) -> CGPoint {
         func place(_ p: (at: Double, x: Double, y: Double)) -> CGPoint {
             switch p.y { case 0: DemoMenu(at: CGPoint(x: 175, y: 330)).middle(0, x: p.x); case 1: DemoMenu(at: CGPoint(x: 128, y: 330)).middle(DemoMenu.strap, x: p.x)
             case 2: DemoMenu(at: CGPoint(x: 128, y: 330)).choice(.steel, x: p.x); case 3: DemoMenu(at: CGPoint(x: 175, y: 330)).middle(2, x: p.x); default: CGPoint(x: p.x, y: p.y) }
         }
+        if t > grab, t < grab + carry + 0.2 { let w = watch(t); return CGPoint(x: 345 + w.x - home.x, y: 585 + w.y - home.y) }
         guard let i = path.lastIndex(where: { $0.at <= t }) else { return place(path[0]) }; guard i + 1 < path.count else { return place(path[i]) }
         let a = place(path[i]), b = place(path[i + 1]), x = (t - path[i].at) / (path[i + 1].at - path[i].at), k = CGFloat(x * x * x * (x * (6 * x - 15) + 10)); return CGPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k)
     }
     /// Presses of the button, for the ring that shows them.
-    static let presses = [press, menuDate, leapFilm - 0.12, menuStrap, straps[0] - 0.12, menuTurn, over - 0.12]
+    static let presses = [grab, press, menuDate, show - 0.12, menuStrap, straps[0] - 0.12, menuTurn, over - 0.12]
 
     static let words: [(from: Double, to: Double, text: String)] = [
-        (0.35, 2.75, "My watch, running live on my Mac"), (3.1, 5.7, "The light follows the mouse"), (6.3, 11.0, "Pull the crown to travel in time"), (leapFilm + 0.5, leap - 0.7, "The date hand goes round to the 15th…"), (leap - 0.35, leap + 1.9, "…and jumps to the 16th, like the real one"),
+        (0.25, 1.9, "My watch, running live on my Mac"), (2.1, 5.3, "Drag it anywhere on the desktop"), (6.1, 8.2, "The light follows the mouse"), (press, 13.4, "Pull the crown to travel in time"),
+        (show + Show.lead + 0.5, leap - 1.0, "The date hand goes round to the 15th…"), (leap + 0.2, leap + 2.1, "…and jumps to the 16th, like the real one"),
         (straps[0] - 0.1, straps[2] + 1.45, "A different strap every day"), (over + 0.9, back - 0.1, "Turn it over to see the movement at work")]
 }
 
@@ -99,20 +106,23 @@ struct DemoMenu {
 final class DemoFilm {
     typealias S = DemoScript
     let r: Renderer, base: Date, W = 1080, H = 1920
-    private let space = CGColorSpace(name: CGColorSpace.sRGB)!, ci = CIContext(options: [.cacheIntermediates: false]), desk: CGImage, arrow: CGImage, place: Daylight.Place
+    private let film: Show, fine: MTLTexture, space = CGColorSpace(name: CGColorSpace.sRGB)!, ci = CIContext(options: [.cacheIntermediates: false]), desk: CGImage, arrow: CGImage, place: Daylight.Place
     private var bodies = [Strap: MTLTexture](), pieces = [Strap: Renderer.Pieces](), behind: MTLTexture, back: Renderer.Back, suns = [Float: (MTLTexture, MTLTexture)](), parts = [String: MTLTexture]()
-    private var travel: Travel?, laid = [String](), clicks = (rib: 0, at: 0.0, day: 0), lastShown: Date?, date: Double, lean = SIMD2<Float>(), rotor = Rotor(), still: (key: [Double], image: CGImage)?
+    private var travel: Travel?, laid = [String](), clicks = (rib: 0, at: 0.0, day: 0), lastShown: Date?, date: Double, lean = SIMD2<Float>(), rotor = Rotor(), still: (key: [Double], image: CGImage)?, soft: CGImage?, lastHand: Double?
+    private static let stage = 806.0
     /// Sounds and when they fall.
     private(set) var sounds = [(at: Double, sound: Soundtrack, gain: Float)]()
     private var known = false
     /// Back to the start, with every sound known.
-    func rewind() { known = true; travel = nil; laid = []; clicks = (0, 0, 0); lastShown = nil; date = Movement(base).date; lean = .zero; rotor = Rotor(); still = nil }
+    func rewind() { known = true; travel = nil; laid = []; clicks = (0, 0, 0); lastShown = nil; date = Movement(base).date; lean = .zero; rotor = Rotor(); still = nil; lastHand = nil }
     private func hear(_ t: Double, _ c: Soundtrack.Clip) { if !known { sounds.append((t, Soundtrack(clip: c), 1)) } }
 
     init(_ r: Renderer, base: Date, wall: CGImage) {
         _ = NSApplication.shared          // without it there is no pointer to draw
         self.r = r; self.base = base; let m = Movement(base), zone = TimeZone.current; date = m.date; r.strap = S.worn[0]
         place = Daylight.place(zone: zone, list: try? String(contentsOfFile: "/usr/share/zoneinfo/zone.tab", encoding: .utf8), at: base)
+        // the show as a tall screen would have it: this wide, the watch grows as large as the picture allows
+        film = Show(demo: Quantieme(from: m.date, today: m.date), x: Self.stage / 2, y: S.home.y, unit: S.unit, width: Self.stage, height: S.screen.height, strap: true); fine = r.bakeCloseUp()
         r.use(r.bake(m, samples: 320)); back = r.bakeBack(samples: 256); r.forgetRelief(); behind = r.bakeBody(width: 1400, strap: S.worn.last!, piece: .behind)
         for s in S.worn { bodies[s] = r.bakeBody(width: 1400, strap: s) }; var first: Renderer.Pieces?
         for s in S.worn { let p = r.pieces(width: 1400, strap: s, sunFrom: nil, casing: first.map { ($0.casing, nil) }); first = first ?? p; pieces[s] = p }
@@ -132,10 +142,7 @@ final class DemoFilm {
 
     /// The sounds that do not depend on how the crown is turned.
     private func plan() {
-        let m = Movement(base), q = Quantieme(from: m.date, today: m.date); var t = 0.0, k = 0
-        let quiet = [(S.press, S.drop + 1.25), (S.leap - Soundtrack.hush, S.leap + 0.45)]
-        while t < S.length - 0.4 { if !quiet.contains(where: { t > $0.0 && t < $0.1 }) { let near = S.ease((t - S.over - 0.6) / 0.8) * (1 - S.ease((t - S.back) / 0.6)), wide = 1 - S.ease((t - S.zoom) / 1.4) + S.ease((t - S.away) / 1.2); sounds.append((t, Soundtrack(beat: k), Float(2.0 + 2.2 * near - 0.7 * wide))) }; t += 1 / Movement.beatsPerSecond; k += 1 }
-        var calm = Show(demo: q, x: 0, y: 0, unit: 100, width: 1512, height: 982, strap: true); calm.calm = true; sounds.append((S.leapFilm - Show.lead, Soundtrack(show: calm, beat: 1e9, pan: 0), 1.5))
+        sounds.append((S.show, Soundtrack(show: film, beat: nil, pan: 0), 0.55))
         for (i, t) in S.straps.enumerated() { sounds.append((t, Soundtrack(changeTo: S.worn[i + 1], from: S.worn[i], pan: 0), 1)) }
         for t in [S.over, S.back] { sounds.append((t, Soundtrack(turning: 0), 1.2)) }
     }
@@ -155,9 +162,9 @@ final class DemoFilm {
 
     /// The clock at `t`, having been at `t - dt`; draws it into `c` when there is one.
     func step(_ t: Double, _ dt: Double, into c: CGContext?) {
-        let cam = S.camera(t), p = S.hand(t), before = S.hand(t - dt); var m = Movement(now(t)), run = 0.0, sweep = 0.0; m.date = Movement(base).date; m.moon = Movement(base).moon
+        let cam = S.camera(t), at = S.watch(t), p = S.hand(t), before = S.hand(t - dt); var m = Movement(now(t)), run = 0.0, sweep = 0.0; m.date = Movement(base).date; m.moon = Movement(base).moon
         // the lean follows the pointer as it does on the desktop
-        let far = hypot(p.x - S.watch.x, p.y - S.watch.y), aim = t > S.pointer && far > 1 && t < S.away ? SIMD2(Float((p.x - S.watch.x) / far), Float((p.y - S.watch.y) / far)) * 0.15 * Float(tanh(far / (1.1 * 356))) : .zero
+        let showing = t >= S.show && t < S.showEnd, far = hypot(p.x - at.x, p.y - at.y), aim = showing ? lean : t > S.pointer && far > 1 && t < S.away ? SIMD2(Float((p.x - at.x) / far), Float((p.y - at.y) / far)) * 0.15 * Float(tanh(far / (1.1 * 356))) : .zero
         lean += (aim - lean) * Float(1 - exp(-dt * 9)); r.lean = lean
         // the crown
         if t >= S.press, travel == nil, laid.isEmpty { travel = Travel(at: t, stopped: now(t)); r.beginTurning(m); laid = Renderer.Part.allCases.map { $0.says(m) }; clicks = (0, 0, m.dayOfMonth); hear(t, .pull) }
@@ -172,8 +179,7 @@ final class DemoFilm {
                 let gap = (m.date - date).truncatingRemainder(dividingBy: 360), way = gap > 180 ? gap - 360 : gap < -180 ? gap + 360 : gap; sweep = way * (1 - exp(-dt * 24)); date += sweep; if abs(sweep) >= 60 { sweep = 0 }
             } else { travel = nil; r.endTurning(); r.crown = .zero; r.light = Daylight(); r.sunDial = nil; r.sunBody = nil; date = m.date; lastShown = nil }
         }
-        // the date hand's demonstration
-        if t >= S.leapFilm, t < S.leapFilm + Quantieme.length { let q = Quantieme(from: m.date, today: m.date), a = q.angle(at: t - S.leapFilm) ?? m.date; sweep = max(0, a - (q.angle(at: max(0, t - dt - S.leapFilm)) ?? a)); date = a } else if t >= S.leapFilm + Quantieme.length { date = m.date }
+        if t >= S.show { date = m.date }
         m.date = date.truncatingRemainder(dividingBy: 360)
         // straps
         let k = S.straps.lastIndex { t >= $0 }, change = StrapChange(reach: 482 / S.unit - 1.0), moment = k.flatMap { change.at(t - S.straps[$0]) }, old = S.worn[k ?? 0], new = S.worn[k.map { $0 + 1 } ?? 0]; r.strap = moment?.next == false ? old : new
@@ -185,26 +191,31 @@ final class DemoFilm {
         // the desktop, seen by the camera
         let s = cam.scale, view = CGAffineTransform(translationX: CGFloat(W) / 2 - cam.x * s, y: CGFloat(H) / 2 - cam.y * s).scaledBy(x: s, y: s), key = [cam.x, cam.y, cam.scale]          // points of the desktop to pixels, y downwards
         if still?.key != key { still = (key, backdrop(view)) }; c.draw(still!.image, in: CGRect(x: 0, y: 0, width: W, height: H))
-        let u = S.unit * s, rect = SIMD4<Float>(Float((cam.x - S.watch.x) / S.unit), Float((cam.y - S.watch.y) / S.unit), Float(Double(W) / 2 / u), Float(Double(H) / 2 / u)), full = CGRect(x: 0, y: 0, width: W, height: H)
+        let u = S.unit * s, rect = SIMD4<Float>(Float((cam.x - at.x) / S.unit), Float((cam.y - at.y) / S.unit), Float(Double(W) / 2 / u), Float(Double(H) / 2 / u)), full = CGRect(x: 0, y: 0, width: W, height: H)
         c.saveGState(); c.translateBy(x: 0, y: CGFloat(H)); c.scaleBy(x: 1, y: -1); c.concatenate(view); c.addPath(CGPath(roundedRect: CGRect(origin: .zero, size: S.screen), cornerWidth: 16, cornerHeight: 16, transform: nil)); c.clip(); c.concatenate(view.inverted()); c.scaleBy(x: 1, y: -1); c.translateBy(x: 0, y: -CGFloat(H))
         var B = Renderer.Beating(); let w = Balance.at(t, open: 1 / 120); B.rotor = Float(rotor.angle); B.blur = Float(abs(rotor.speed) / 120); B.balance = Float(w.angle); B.swing = Float(w.sweep); B.wheel = Float(rotor.wound.truncatingRemainder(dividingBy: 2 * .pi))
-        if let a = angle, a.0 > 0.0004, a.0 < .pi - 0.0004 {
+        if showing, var o = film.scene(at: t - S.show) {
+            if soft == nil { soft = ci.createCGImage(CIImage(cgImage: still!.image).clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 60]).applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -0.8]), from: full) }
+            c.saveGState(); c.setAlpha(o.blur); c.draw(soft!, in: full); c.restoreGState()
+            o.x += S.home.x - Self.stage / 2 - cam.x + Double(W) / 2 / s; o.y += Double(H) / 2 / s - cam.y; o.leanX += Double(lean.x) * (1 - S.ease((t - S.show - 0.25) / 1.3) + S.ease((t - S.showEnd + 1.3) / 1.3)); o.leanY += Double(lean.y) * (1 - S.ease((t - S.show - 0.25) / 1.3) + S.ease((t - S.showEnd + 1.3) / 1.3))
+            c.draw(r.stagePicture(m, o, sweep: min(30, max(0, o.hand - (lastHand ?? o.hand))), body: bodies[.taupe]!, fine: fine, scale: s, width: W, height: H)!, in: full); lastHand = o.hand
+        } else if let a = angle, a.0 > 0.0004, a.0 < .pi - 0.0004 {
             c.draw(r.turnPicture(m, back, B, Renderer.Sides(front: bodies[.black], behind: behind), angle: a, disc: 1100, width: W, height: H, rect: rect), in: full)
         } else if angle.map({ $0.0 > 1 }) ?? rear {
             let keep = r.lean; r.lean = .zero; c.draw(r.bodyPicture(behind, width: W, height: H, rect: rect, asLit: true), in: full); r.lean = keep; let half = rect.z
             c.draw(r.backPicture(back, B, size: W, rect: SIMD4(rect.x, rect.y, half, half)), in: CGRect(x: 0, y: (H - W) / 2, width: W, height: W))
         } else {
             if let x = moment { c.draw(r.swapPicture(pieces[r.strap]!, r.strap, x, width: W, height: H, rect: rect), in: full) } else { c.draw(r.bodyPicture(bodies[r.strap]!, width: W, height: H, rect: rect, asLit: true), in: full) }
-            let half = 1.459 * u, x = CGFloat(W) / 2 + (S.watch.x - cam.x) * s, y = CGFloat(H) / 2 - (S.watch.y - cam.y) * s; c.clip(to: CGRect(x: x - half, y: y - half, width: half * 2, height: half * 2)); c.draw(r.snapshot(m, size: W, sweep: sweep, run: run, height: H, rect: rect, asLit: true), in: full)
+            let half = 1.459 * u, x = CGFloat(W) / 2 + (at.x - cam.x) * s, y = CGFloat(H) / 2 - (at.y - cam.y) * s; c.clip(to: CGRect(x: x - half, y: y - half, width: half * 2, height: half * 2)); c.draw(r.snapshot(m, size: W, sweep: sweep, run: run, height: H, rect: rect, asLit: true), in: full)
         }
         c.restoreGState(); c.saveGState(); c.translateBy(x: 0, y: CGFloat(H)); c.scaleBy(x: 1, y: -1); c.concatenate(view)
         // the menu, the pointer and its presses
-        for (start, end, at) in [(S.menuDate, S.leapFilm - 0.08, CGPoint(x: 175, y: 330)), (S.menuStrap, S.straps[0] - 0.08, CGPoint(x: 128, y: 330)), (S.menuTurn, S.over - 0.08, CGPoint(x: 175, y: 330))] where t > start + 0.03 && t < end + 0.16 {
+        for (start, end, at) in [(S.menuDate, S.show - 0.08, CGPoint(x: 175, y: 330)), (S.menuStrap, S.straps[0] - 0.08, CGPoint(x: 128, y: 330)), (S.menuTurn, S.over - 0.08, CGPoint(x: 175, y: 330))] where t > start + 0.03 && t < end + 0.16 {
             let seen = c.makeImage()!, open = start == S.menuStrap && t > start + 0.62
             DemoMenu(at: at).draw(c, pointer: p, open: open, worn: r.strap, alpha: min(1, (t - start - 0.03) / 0.07) * (1 - min(1, max(0, (t - end) / 0.16)))) { box in self.plate(c, box, seen, view) }
         }
         for q in S.presses where t >= q && t < q + 0.4 { let x = (t - q) / 0.4, at = S.hand(q), d = 7 + 17 * (1 - (1 - x) * (1 - x)); c.setStrokeColor(CGColor(gray: 1, alpha: 0.85 * (1 - x))); c.setLineWidth(2.2); c.strokeEllipse(in: CGRect(x: at.x - d, y: at.y - d, width: d * 2, height: d * 2)) }
-        if t > S.pointer, t < S.away + 0.8 { let h = NSCursor.arrow.hotSpot, i = NSCursor.arrow.image.size, z = CGSize(width: i.width * 1.1, height: i.height * 1.1); c.saveGState(); c.translateBy(x: p.x - h.x / i.width * z.width, y: p.y - h.y / i.height * z.height + z.height); c.scaleBy(x: 1, y: -1); c.interpolationQuality = .high; c.draw(arrow, in: CGRect(origin: .zero, size: z)); c.restoreGState() }
+        if t > S.pointer, t < S.away + 0.8, t < S.show + 0.05 || t > S.showEnd - 0.1 { let h = NSCursor.arrow.hotSpot, i = NSCursor.arrow.image.size, z = CGSize(width: i.width * 1.1, height: i.height * 1.1); c.saveGState(); c.translateBy(x: p.x - h.x / i.width * z.width, y: p.y - h.y / i.height * z.height + z.height); c.scaleBy(x: 1, y: -1); c.interpolationQuality = .high; c.draw(arrow, in: CGRect(origin: .zero, size: z)); c.restoreGState() }
         c.restoreGState()
         for q in S.words where t > q.from && t < q.to { caption(c, q.text, S.ease((t - q.from) / 0.35) * (1 - S.ease((t - q.to + 0.3) / 0.3)), rise: 1 - S.ease((t - q.from) / 0.45)) }
     }

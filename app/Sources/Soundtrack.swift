@@ -13,13 +13,13 @@ struct Soundtrack {
     /// The movement holds its breath this long before the leap.
     static let hush = 0.34
 
-    /// `beat`: seconds from the start of the film to the next beat of the running seconds. `pan`: where the watch lies, -1 left to 1 right.
-    init(show: Show, beat: Double, pan: Double) {
+    /// `beat`: seconds from the start of the film to the next beat of the running seconds; none, and the movement is not heard. `pan`: where the watch lies, -1 left to 1 right.
+    init(show: Show, beat: Double?, pan: Double) {
         let n = Int((Show.length + 1.2) * Self.rate)
         left = Array(repeating: 0, count: n); right = left; sendL = left; sendR = left
-        guard !show.calm else { ticks(show); movement(beat, close: 0.4); leap(big: false); finish(); return }
+        guard !show.calm else { ticks(show); if let beat { movement(beat, close: 0.4) }; leap(big: false); finish(); return }
         air(from: 0.22, lasting: 1.45, level: 0.050, low: 260, high: 1150, pan: pan, to: 0)
-        ticks(show); movement(beat, close: 1); leap(big: true)
+        ticks(show); if let beat { movement(beat, close: 1) }; leap(big: true)
         air(from: Show.length - 1.35, lasting: 1.3, level: 0.034, low: 900, high: 240, pan: 0, to: pan)
         strike(Show.length - 0.06, [(172, 0.7, 0.030), (96, 0.7, 0.045), (1150, 0.10, 0.006)], grain: 0.10, 0.002, level: 0.13, pan: pan * 0.6, send: 0.10)
         finish()
@@ -51,14 +51,6 @@ struct Soundtrack {
         case .tick: strike(0, [(3900, 0.5, 0.0024), (6100, 0.4, 0.0017)], grain: 0.4, 0.0006, level: 0.045, pan: 0, send: 0.05)
         case .day: strike(0, [(1850, 0.5, 0.008), (3120, 0.5, 0.006), (4680, 0.34, 0.005), (7350, 0.24, 0.003)], grain: 0.5, 0.0010, level: 0.095, pan: 0, send: 0.12)
         }
-        finish()
-    }
-
-    /// One beat of the balance: the three small knocks of the lever, a shade different either way.
-    init(beat k: Int) {
-        left = Array(repeating: 0, count: Int(0.3 * Self.rate)); right = left; sendL = left; sendR = left; seed = 20101 &+ UInt32(k + 1) &* 7919
-        let d = (k % 2 == 0 ? 1.0 : 0.93) * (0.995 + 0.01 * random()), modes: [Mode] = [(3350, 0.5, 0.0036), (5250, 0.5, 0.0026), (8150, 0.4, 0.0018)]
-        for (gap, part) in [(0.0, 0.5), (0.0026, 0.32), (0.0059, 1.0)] { strike(gap, modes, grain: 0.45, 0.0007, level: 0.03 * part, pan: 0, send: 0.08, detune: d) }
         finish()
     }
 
