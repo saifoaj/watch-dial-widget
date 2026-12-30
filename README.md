@@ -5,9 +5,9 @@ A personal project: my own watch dial, rebuilt as a working clock for my Mac and
 It is made for one watch and one person. It is not a product, and it is not affiliated with
 or endorsed by any watchmaker.
 
-[<img src="docs/demo.jpg" width="320" alt="The watch on a Mac desktop, tilting as it is dragged">](docs/demo.mp4)
+[<img src="docs/demo.jpg" width="320" alt="The watch on a Mac desktop, tilting as it is dragged">](docs/demo.mp4?raw=true)
 
-[Watch the demo](docs/demo.mp4) (42 seconds, with sound).
+[Download the demo](docs/demo.mp4?raw=true) (42 seconds, with sound, 10 MB).
 
 ## The Mac clock
 
