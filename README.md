@@ -59,7 +59,14 @@ Check the time, calendar, moon, sun and sound logic:
 app/test.sh
 ```
 
-## The iPhone app and widget (not yet run on a phone)
+A short film of the clock in use, with its own sounds, drawn frame by frame over a picture of your desktop
+(`app/Sources/Demo.swift`; `--at 1,2.5` draws single moments instead):
+
+```bash
+~/Library/Caches/dial-clock-build/Dial.app/Contents/MacOS/Dial --demo demo.mp4 --wall desktop.png
+```
+
+## The iPhone app and widget (parked, never run on a phone)
 
 `phone/` is an Xcode project with a small app, which shows the whole watch, and a widget in two sizes.
 Both assemble the dial from exported pictures (`app/Shared/Face.swift`). The hands turn by themselves

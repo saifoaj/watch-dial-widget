@@ -95,6 +95,11 @@ if let dir = option("--turn") {
     let film = Flip(toBack: true); var costs = [Double](), last = 0.0; for i in 0..<Int((Flip.length + 2 * Flip.hold) * 120) { let a = film.angle(at: Double(i) / 120)!; _ = r.turnPicture(m, b, at, s, angle: (a, a + (a - last) / 2), disc: 742, width: 890, height: 3928, rect: SIMD4(0, 0, 1.75, 7.73)); last = a; costs.append(r.cost * 1000) }
     let sorted = costs.sorted(); print(String(format: "%d frames at 890 x 3928: graphics time median %.2f ms, slowest %.2f ms", costs.count, sorted[costs.count / 2], sorted.last!)); exit(0)
 }
+if let out = option("--demo") {
+    // a film of the clock in use, over the desktop picture `--wall`; `--at 1,2.5` for single moments
+    guard let w = option("--wall").flatMap({ NSImage(contentsOfFile: $0) })?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { print("--wall needs a picture of the desktop"); exit(1) }
+    try makeDemo(Renderer(resources: resources, signature: signature), to: out, base: instant ?? Date(), wall: w, at: (option("--at") ?? "").split(separator: ",").compactMap { Double($0) }); exit(0)
+}
 if let out = option("--strap-track") { let t = Soundtrack(changeTo: Strap(rawValue: option("--strap") ?? "") ?? .tan, from: .black, pan: 0.2); try t.wav.write(to: URL(fileURLWithPath: out)); exit(0) }
 if let out = option("--track") {
     let m = Movement(instant ?? Date()), t0 = Date(), t = Soundtrack(show: Show(demo: Quantieme(from: m.date, today: m.date), x: 1200, y: 400, unit: 120, width: 1512, height: 982, strap: true), beat: 0.05, pan: 0.5)

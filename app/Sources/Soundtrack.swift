@@ -54,6 +54,14 @@ struct Soundtrack {
         finish()
     }
 
+    /// One beat of the balance: the three small knocks of the lever, a shade different either way.
+    init(beat k: Int) {
+        left = Array(repeating: 0, count: Int(0.3 * Self.rate)); right = left; sendL = left; sendR = left; seed = 20101 &+ UInt32(k + 1) &* 7919
+        let d = (k % 2 == 0 ? 1.0 : 0.93) * (0.995 + 0.01 * random()), modes: [Mode] = [(3350, 0.5, 0.0036), (5250, 0.5, 0.0026), (8150, 0.4, 0.0018)]
+        for (gap, part) in [(0.0, 0.5), (0.0026, 0.32), (0.0059, 1.0)] { strike(gap, modes, grain: 0.45, 0.0007, level: 0.03 * part, pan: 0, send: 0.08, detune: d) }
+        finish()
+    }
+
     /// The watch turned over: a breath of air, and its case set down softly.
     init(turning pan: Double) {
         let down = Flip.hold + Flip.length, n = Int((down + 0.6) * Self.rate); left = Array(repeating: 0, count: n); right = left; sendL = left; sendR = left
